@@ -94,7 +94,7 @@ fun PowerCard(s: PowerSession, onClick: () -> Unit) {
                     kv("时长", fmtDur(s.durationSec))
                     kv("当前电量", if (s.level >= 0) "${s.level}%" else "—")
                     kv("电压", "%.3f V".format(s.voltageV))
-                    kv("温度", "%.1f℃".format(s.tempC))
+                    kv("温度", if (s.tempC < 0) "—" else "%.1f℃".format(s.tempC))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
@@ -204,7 +204,7 @@ fun PowerDetailDialog(s: PowerSession, cellCount: Int, onDismiss: () -> Unit) {
                     kv("最低功耗", "%.2f W".format(s.minWatt))
                     kv("当前电量", if (s.level >= 0) "${s.level}%" else "—")
                     kv("电压", "%.3f V".format(s.voltageV))
-                    kv("电池温度", "%.1f℃".format(s.tempC))
+                    kv("电池温度", if (s.tempC < 0) "—" else "%.1f℃".format(s.tempC))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("关闭") }

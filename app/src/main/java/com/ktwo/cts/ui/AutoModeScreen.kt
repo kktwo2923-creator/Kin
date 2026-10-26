@@ -45,7 +45,11 @@ fun AutoModeScreen(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && !vm.dirty.value) vm.reload()
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                // 外部改过 mode.txt 时，回到本页把开关拨回去。未保存的旋钮编辑不因此被覆盖。
+                vm.refreshSmartFromModeFile()
+                if (!vm.dirty.value) vm.reload()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
@@ -58,6 +62,14 @@ fun AutoModeScreen(
                     if (r) "已写入 config.json,daemon 将热重载"
                     else "写入失败,请检查 Root 权限"
                 )
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        vm.switchMessage.collect { msg ->
+            if (msg != null) {
+                vm.clearSwitchMessage()
+                snackbar.showSnackbar(msg)
             }
         }
     }

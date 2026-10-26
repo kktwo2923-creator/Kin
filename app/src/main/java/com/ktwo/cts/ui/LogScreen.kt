@@ -18,6 +18,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ktwo.cts.data.Mode
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.root.RootShell
 import kotlinx.coroutines.Dispatchers
@@ -43,9 +46,30 @@ fun LogScreen() {
     var smartOn by remember { mutableStateOf(false) }
     // 默认只显示这三个常用日志;「设置 → 更多日志」开启后才显示全部。
     val moreLogs by Prefs.moreLogsFlow(ctx).collectAsState(initial = false)
-    LaunchedEffect(Unit) {
-        globalMode = withContext(Dispatchers.IO) { RootShell.readGlobalMode() }
-        smartOn = withContext(Dispatchers.IO) { RootShell.isSmartOn() }
+    suspend fun refreshMode() {
+        val snap = withContext(Dispatchers.IO) {
+            val file = RootShell.readModeFile()
+            val perapp = RootShell.readGlobalMode()
+            file to perapp
+        }
+        val (file, perapp) = snap
+        // 智能开关只认 mode.txt。读不到就保持上次，不用 perapp 的 * 行顶上。
+        if (file != null) smartOn = file == "auto"
+        val manual = when {
+            file != null && file != "auto" && Mode.DOWNSTREAM.any { it.key == file } -> file
+            Mode.DOWNSTREAM.any { it.key == perapp } -> perapp
+            else -> null
+        }
+        if (manual != null) globalMode = manual
+    }
+    LaunchedEffect(Unit) { refreshMode() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) scope.launch { refreshMode() }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
     suspend fun loadFiles() {
@@ -109,11 +133,21 @@ fun LogScreen() {
             ) {
                 SectionTitle(if (smartOn) "全局模式 · 智能调度中" else "全局模式")
                 ModeGrid(selectedKey = globalMode, enabled = !smartOn) { sel ->
+                    val prev = globalMode
                     globalMode = sel.key
                     scope.launch {
-                        withContext(Dispatchers.IO) {
-                            RootShell.writePerApp(RootShell.readPerApp(), sel.key)
-                            RootShell.applyMode(sel.key)
+                        val ok = withContext(Dispatchers.IO) {
+                            val profiles = RootShell.readPerApp()
+                            val wrote = RootShell.writePerApp(profiles, sel.key)
+                            val applied = RootShell.applyMode(sel.key)
+                            if (!applied && wrote) RootShell.writePerApp(profiles, prev)
+                            applied
+                        }
+                        if (!ok) {
+                            globalMode = prev
+                            android.widget.Toast.makeText(
+                                ctx, "模式切换失败，已恢复", android.widget.Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     }
                 }

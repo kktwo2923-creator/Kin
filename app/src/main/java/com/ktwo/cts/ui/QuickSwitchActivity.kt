@@ -14,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.Mode
@@ -46,11 +48,23 @@ private fun QuickSwitchDialog(onDismiss: () -> Unit) {
     var current by remember { mutableStateOf("") }
     var smartOn by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        current = withContext(Dispatchers.IO) {
-            RootShell.currentMode().ifEmpty { RootShell.readGlobalMode() }
+    suspend fun reloadMode() {
+        val snap = withContext(Dispatchers.IO) {
+            val file = RootShell.readModeFile()
+            val shown = file ?: RootShell.currentMode().ifEmpty { RootShell.readGlobalMode() }
+            shown to (file == "auto")
         }
-        smartOn = withContext(Dispatchers.IO) { RootShell.isSmartOn() }
+        current = snap.first
+        smartOn = snap.second
+    }
+    LaunchedEffect(Unit) { reloadMode() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) scope.launch { reloadMode() }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
     Box(
@@ -88,13 +102,24 @@ private fun QuickSwitchDialog(onDismiss: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Mode.DOWNSTREAM.forEach { m ->
                         QuickModeButton(m, m.key == current, !smartOn, Modifier.weight(1f)) {
+                            val prev = current
                             current = m.key
                             scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    RootShell.writePerApp(RootShell.readPerApp(), m.key)
-                                    RootShell.applyMode(m.key)
+                                val ok = withContext(Dispatchers.IO) {
+                                    val profiles = RootShell.readPerApp()
+                                    val wrote = RootShell.writePerApp(profiles, m.key)
+                                    val applied = RootShell.applyMode(m.key)
+                                    if (!applied && wrote) RootShell.writePerApp(profiles, prev)
+                                    applied
                                 }
-                                onDismiss()
+                                if (!ok) {
+                                    current = prev
+                                    android.widget.Toast.makeText(
+                                        ctx, "模式切换失败，已恢复", android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    onDismiss()
+                                }
                             }
                         }
                     }

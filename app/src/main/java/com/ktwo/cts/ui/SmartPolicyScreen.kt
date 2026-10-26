@@ -787,10 +787,10 @@ private fun SurveySheet(
                 1 -> SurveyChips(
                     "现在的省电/流畅平衡合适吗?",
                     when {
-                        !live.valid -> "暂无学习数据"
-                        live.alpha > 650 -> "目前整体偏省电(省电倾向 ${live.alpha}‰, 手动偏移 ${autoCfg.batteryBias})"
-                        live.alpha < 350 -> "目前整体偏流畅(省电倾向 ${live.alpha}‰, 手动偏移 ${autoCfg.batteryBias})"
-                        else -> "目前整体均衡(省电倾向 ${live.alpha}‰, 手动偏移 ${autoCfg.batteryBias})"
+                        !live.valid || live.alpha < 0 -> "暂无学习数据"
+                        live.alpha > 650 -> "目前整体偏省电(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
+                        live.alpha < 350 -> "目前整体偏流畅(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
+                        else -> "目前整体均衡(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
                     },
                     SmartSurvey.POWER_PREF_OPTIONS, powerPref,
                 ) { powerPref = it }

@@ -46,9 +46,9 @@ android {
         // iOS26 液态玻璃依赖 AGSL RuntimeShader(Android 13+), 不再适配低版本
         minSdk = 33
         targetSdk = 35
-        versionCode = 20017
+        versionCode = 20200
         // Keep the public version fixed until the user requests a version change.
-        versionName = "2.1.0"
+        versionName = "2.2.0"
         vectorDrawables { useSupportLibrary = true }
 
         // P2-15: 只构建 arm64-v8a,收口 ABI 减小包体(目标设备均为 64 位 ARM)

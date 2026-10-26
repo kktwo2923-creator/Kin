@@ -170,7 +170,7 @@ class MonitorOverlayService : Service() {
         "cpuload" -> "占用 " + (if (s.cpuLoadPct >= 0) "${s.cpuLoadPct}%" else "--")
         "gpu"     -> "GPU " + (if (s.gpuMhz > 0) "${s.gpuMhz}MHz" else "--")
         "gpuload" -> "GPU " + (if (s.gpuLoadPct >= 0) "${s.gpuLoadPct}%" else "--")
-        "temp"    -> (if (s.tempC > -100) "${s.tempC}" else "--") + " ℃"
+        "temp"    -> (if (s.tempC >= 0) "${s.tempC}" else "—") + " ℃"
         "batt"    -> (if (s.battPct >= 0) "${s.battPct}" else "--") + " %"
         "power"   -> String.format("%.1f W", s.watt)
         "ram"     -> if (s.ramTotalGb > 0) String.format("RAM %.1f/%.0fG", s.ramUsedGb, s.ramTotalGb) else "RAM --"

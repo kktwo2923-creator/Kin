@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.MetricReader
 import com.ktwo.cts.data.ProcSampler
+import com.ktwo.cts.ui.StatusText
 import com.ktwo.cts.ui.TonalCard
 import com.ktwo.cts.ui.theme.MetricTokens
 import com.ktwo.cts.ui.theme.MonoNumber
@@ -211,7 +212,7 @@ fun CpuCard(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                if (temp > -100) "$temp℃" else "--℃",
+                if (temp >= 0) "$temp℃" else "${StatusText.MISSING}℃",
                 style = MaterialTheme.typography.bodySmall.merge(MonoNumber),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
