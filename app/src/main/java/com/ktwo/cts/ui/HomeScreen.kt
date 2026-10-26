@@ -36,12 +36,19 @@ fun HomeScreen() {
     var currentMode by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            isRoot = RootShell.isRooted()
-            moduleInstalled = isRoot && RootShell.moduleInstalled()
-            globalMode = RootShell.readGlobalMode()
-            currentMode = RootShell.currentMode()
+        val boot = withContext(Dispatchers.IO) {
+            val root = RootShell.isRooted()
+            HomeBoot(
+                root = root,
+                module = root && RootShell.moduleInstalled(),
+                global = RootShell.readGlobalMode(),
+                current = RootShell.currentMode(),
+            )
         }
+        isRoot = boot.root
+        moduleInstalled = boot.module
+        globalMode = boot.global
+        currentMode = boot.current
         while (isActive) {
             delay(2500)
             val m = withContext(Dispatchers.IO) { RootShell.currentMode() }
@@ -101,7 +108,8 @@ fun HomeScreen() {
                             scope.launch {
                                 Prefs.setEnabled(ctx, on)
                                 if (on) {
-                                    if (!RootShell.daemonAlive()) ScheduleService.start(ctx)
+                                    val alive = withContext(Dispatchers.IO) { RootShell.daemonAlive() }
+                                    if (!alive) ScheduleService.start(ctx)
                                 } else ScheduleService.stop(ctx)
                             }
                         }
@@ -191,3 +199,10 @@ private fun ModeButton(
         }
     }
 }
+
+private data class HomeBoot(
+    val root: Boolean,
+    val module: Boolean,
+    val global: String,
+    val current: String,
+)

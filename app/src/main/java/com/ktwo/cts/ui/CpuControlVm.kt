@@ -48,8 +48,13 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
     private val _restoreResult = MutableStateFlow<Boolean?>(null)
     val restoreResult: StateFlow<Boolean?> = _restoreResult.asStateFlow()
 
-    private val freqCache = HashMap<Int, List<Long>>()
-    private val govCache = HashMap<Int, List<String>>()
+    private val freqCache = java.util.concurrent.ConcurrentHashMap<Int, List<Long>>()
+    private val govCache = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+    // 频点表填好后自增, 页面据此重组(组合阶段不再同步打 sysfs)。
+    private val _sysfsGen = MutableStateFlow(0)
+    val sysfsGen: StateFlow<Int> = _sysfsGen.asStateFlow()
+    private val prefetchInflight = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val prefetchMissUntil = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
     // loadLive 的 Shell 兜底可能抛异常,stateIn 里未捕获会闪退;整体兜底退回 EMPTY 下一秒重试。
     val live: StateFlow<LiveStatus> = flow {
@@ -84,7 +89,16 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
                     else -> parsed.profileNames.firstOrNull() ?: ""
                 }
                 _selected.value = pick
-                _editing.value = runCatching { deviceAligned(parsed.profile(pick), parsed.policyMap) }.getOrNull()
+                val aligned = runCatching { deviceAligned(parsed.profile(pick), parsed.policyMap) }.getOrNull()
+                _editing.value = aligned
+                // 频点/调速器/簇名在进页时后台预取, 组合阶段只读缓存。
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        aligned?.clusters?.forEach { loadPolicyTables(it.policy) }
+                        loadGpuFreqs()
+                        _sysfsGen.value = _sysfsGen.value + 1
+                    }
+                }
             } catch (_: Throwable) {
                 _editing.value = null
             } finally {
@@ -131,12 +145,13 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
         return p.copy(clusters = clusters)
     }
 
-    // clusterName 每次重组都会被调用,relatedCpus 是 root IO;缓存避免重组风暴打 root → ANR。
-    private val nameCache = HashMap<Int, String>()
+    // 簇名/频点/调速器都是 root 或 sysfs IO。组合阶段只读缓存, 未命中则后台补一发。
+    private val nameCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
-    fun clusterName(policy: Int): String = nameCache.getOrPut(policy) {
-        val n = runCatching { SysfsReader.relatedCpus(policy).size }.getOrDefault(0)
-        if (n > 0) "$n 核簇" else "簇"
+    fun clusterName(policy: Int): String {
+        nameCache[policy]?.let { return it }
+        ensurePrefetch(policy)
+        return "簇"
     }
 
     // daemon 已不再写 status.json，实时数据全部由 App 自读 sysfs
@@ -151,37 +166,101 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
     private val tables: org.json.JSONObject by lazy {
         runCatching { org.json.JSONObject(tablesFile.readText()) }.getOrDefault(org.json.JSONObject())
     }
+    private val tablesLock = Any()
     private fun saveTables() { runCatching { tablesFile.writeText(tables.toString()) } }
 
     fun availFreqsKhz(policy: Int): List<Long> {
         freqCache[policy]?.let { return it }
-        val key = "freq_$policy"
-        val live = runCatching { SysfsReader.availableFreqsKhz(policy) }.getOrDefault(emptyList())
-        val result = if (live.isNotEmpty()) {
-            tables.put(key, org.json.JSONArray(live)); saveTables(); live
-        } else {
-            tables.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getLong(it) } } ?: emptyList()
-        }
-        if (result.isNotEmpty()) freqCache[policy] = result
-        return result
+        ensurePrefetch(policy)
+        return emptyList()
     }
 
     fun availGovernors(policy: Int): List<String> {
         govCache[policy]?.let { return it }
-        val key = "gov_$policy"
-        val live = runCatching { SysfsReader.availableGovernors(policy) }.getOrDefault(emptyList())
-        val result = if (live.isNotEmpty()) {
-            tables.put(key, org.json.JSONArray(live)); saveTables(); live
-        } else {
-            tables.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-        }
-        if (result.isNotEmpty()) govCache[policy] = result
-        return result
+        ensurePrefetch(policy)
+        return emptyList()
     }
 
-    private var gpuFreqCache: List<Int>? = null
-    fun availGpuMhz(): List<Int> =
-        gpuFreqCache ?: SysfsReader.availableGpuFreqsMhz().also { gpuFreqCache = it }
+    @Volatile private var gpuFreqCache: List<Int>? = null
+    @Volatile private var gpuPrefetching = false
+    @Volatile private var gpuMissUntil = 0L
+    fun availGpuMhz(): List<Int> {
+        gpuFreqCache?.let { return it }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (gpuPrefetching || now < gpuMissUntil) return emptyList()
+        gpuPrefetching = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                loadGpuFreqs()
+                if (gpuFreqCache == null) gpuMissUntil = android.os.SystemClock.uptimeMillis() + 5_000L
+                _sysfsGen.value = _sysfsGen.value + 1
+            } finally {
+                gpuPrefetching = false
+            }
+        }
+        return emptyList()
+    }
+
+    /** 组合阶段缓存未命中时补读。空结果冷却 5s, 避免关核期间每帧打一次 root。 */
+    private fun ensurePrefetch(policy: Int) {
+        if (policy < 0) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now < (prefetchMissUntil[policy] ?: 0L)) return
+        if (!prefetchInflight.add(policy)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                loadPolicyTables(policy)
+            } finally {
+                prefetchInflight.remove(policy)
+                _sysfsGen.value = _sysfsGen.value + 1
+            }
+        }
+    }
+
+    private fun loadPolicyTables(policy: Int) {
+        if (policy < 0) return
+        if (!nameCache.containsKey(policy)) {
+            val n = runCatching { SysfsReader.relatedCpus(policy).size }.getOrDefault(0)
+            nameCache[policy] = if (n > 0) "$n 核簇" else "簇"
+        }
+        if (!freqCache.containsKey(policy)) {
+            val live = runCatching { SysfsReader.availableFreqsKhz(policy) }.getOrDefault(emptyList())
+            val result = if (live.isNotEmpty()) {
+                synchronized(tablesLock) {
+                    tables.put("freq_$policy", org.json.JSONArray(live))
+                    saveTables()
+                }
+                live
+            } else synchronized(tablesLock) {
+                tables.optJSONArray("freq_$policy")?.let { a ->
+                    (0 until a.length()).map { a.getLong(it) }
+                } ?: emptyList()
+            }
+            if (result.isNotEmpty()) freqCache[policy] = result
+            else prefetchMissUntil[policy] = android.os.SystemClock.uptimeMillis() + 5_000L
+        }
+        if (!govCache.containsKey(policy)) {
+            val live = runCatching { SysfsReader.availableGovernors(policy) }.getOrDefault(emptyList())
+            val result = if (live.isNotEmpty()) {
+                synchronized(tablesLock) {
+                    tables.put("gov_$policy", org.json.JSONArray(live))
+                    saveTables()
+                }
+                live
+            } else synchronized(tablesLock) {
+                tables.optJSONArray("gov_$policy")?.let { a ->
+                    (0 until a.length()).map { a.getString(it) }
+                } ?: emptyList()
+            }
+            if (result.isNotEmpty()) govCache[policy] = result
+        }
+    }
+
+    private fun loadGpuFreqs() {
+        if (gpuFreqCache != null) return
+        val live = runCatching { SysfsReader.availableGpuFreqsMhz() }.getOrDefault(emptyList())
+        if (live.isNotEmpty()) gpuFreqCache = live
+    }
 
     fun setClusterMin(cIndex: Int, khz: Long) = updateCluster(cIndex) { it.copy(minFreqKhz = khz.toString()) }
     fun setClusterMax(cIndex: Int, khz: Long) = updateCluster(cIndex) { it.copy(maxFreqKhz = khz.toString()) }

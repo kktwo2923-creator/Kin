@@ -149,6 +149,26 @@ object RootShell {
     /** 单引号转义: 把 path 里的 ' 替换为 '"'"', 安全地包进单引号喂给 shell。 */
     private fun shellQuote(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
 
+    /**
+     * 先把全文写到同目录临时文件, 成功后再 mv 覆盖目标。
+     * 直接 `>` 重定向会先截断目标, 守护 inotify 可能读到半截 JSON/规则。
+     * [after] 只在 mv 成功后执行(chmod / touch 等常量命令)。
+     * 失败用 `false` 而不是 `exit`: libsu 持久 shell 里 exit 会杀掉整个会话。
+     */
+    private fun writeTextAtomic(path: String, text: String, after: String = ""): Boolean {
+        val b64 = android.util.Base64.encodeToString(
+            text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
+        )
+        val tmp = "$path.kin.tmp"
+        val parent = path.substringBeforeLast('/').ifEmpty { "/" }
+        val done = if (after.isBlank()) ":" else after
+        return shOk(
+            "mkdir -p ${shellQuote(parent)}; " +
+                "if echo '$b64' | base64 -d > ${shellQuote(tmp)} && mv -f ${shellQuote(tmp)} ${shellQuote(path)}; then $done; " +
+                "else rm -f ${shellQuote(tmp)}; false; fi"
+        )
+    }
+
     fun readPerApp(): LinkedHashMap<String, String> {
         val map = LinkedHashMap<String, String>()
         val raw = shOut("cat $PERAPP 2>/dev/null")
@@ -207,10 +227,7 @@ object RootShell {
             if (pkg.isBlank() || mode.isBlank() || mode == "follow") continue
             sb.append(pkg).append(" ").append(mode).append("\n")
         }
-        val b64 = android.util.Base64.encodeToString(
-            sb.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-        )
-        return shOk("mkdir -p $AI_DIR; echo '$b64' | base64 -d > $PERAPP")
+        return writeTextAtomic(PERAPP, sb.toString())
     }
 
     fun setPerApp(pkg: String, mode: String, globalMode: String): Boolean {
@@ -233,10 +250,7 @@ object RootShell {
             if (clean.isEmpty()) continue
             sb.append(pkg).append('\t').append(clean).append('\n')
         }
-        val b64 = android.util.Base64.encodeToString(
-            sb.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-        )
-        return shOk("mkdir -p $AI_DIR; echo '$b64' | base64 -d > $PKG_LABEL")
+        return writeTextAtomic(PKG_LABEL, sb.toString())
     }
 
     /**
@@ -321,12 +335,8 @@ object RootShell {
      * 写回 config.json;base64 落地避免特殊字符破坏 shell。
      * touch 目录是因为 /sdcard FUSE 偶尔漏 inotify 文件事件,touch 父目录补触发。
      */
-    fun writeConfigRaw(json: String): Boolean {
-        val b64 = android.util.Base64.encodeToString(
-            json.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-        )
-        return shOk("mkdir -p $CTS_DIR; echo '$b64' | base64 -d > $CONFIG; touch $CTS_DIR")
-    }
+    fun writeConfigRaw(json: String): Boolean =
+        writeTextAtomic(CONFIG, json, "touch ${shellQuote(CTS_DIR)}")
 
     // ── App 开关覆盖层 settings.json: 出厂值在 config.json, App 的所有开关/智能设置存这里,
     //    守护先读 config 再用本文件覆盖同名键 —— 模块升级/恢复出厂只动 config, 用户设置不丢。 ──
@@ -345,12 +355,8 @@ object RootShell {
     }
 
     /** 写回 settings.json(base64 落地 + touch 目录补 inotify, 同 writeConfigRaw)。 */
-    fun writeSettingsRaw(json: String): Boolean {
-        val b64 = android.util.Base64.encodeToString(
-            json.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-        )
-        return shOk("mkdir -p $CTS_DIR; echo '$b64' | base64 -d > $SETTINGS; touch $CTS_DIR")
-    }
+    fun writeSettingsRaw(json: String): Boolean =
+        writeTextAtomic(SETTINGS, json, "touch ${shellQuote(CTS_DIR)}")
 
     /**
      * 智能调度命令通道: 把一条命令行写入 auto_control.txt, daemon 约每 5s 轮询该文件
@@ -371,12 +377,7 @@ object RootShell {
         return shOut("cat $SURVEY_STORE 2>/dev/null").joinToString("\n")
     }
 
-    fun writeSurveyStore(json: String): Boolean {
-        val b64 = android.util.Base64.encodeToString(
-            json.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-        )
-        return shOk("mkdir -p $AI_DIR; echo '$b64' | base64 -d > $SURVEY_STORE")
-    }
+    fun writeSurveyStore(json: String): Boolean = writeTextAtomic(SURVEY_STORE, json)
 
     fun sendAutoControl(line: String): Boolean {
         val path = "$CTS_DIR/auto_control.txt"
@@ -402,12 +403,11 @@ object RootShell {
      * 把线程分配规则文本推给守护(落到 $THREAD_RULES);守护按 mtime 变化热重载。
      * base64 落地避免规则里的花括号、星号、方括号等特殊字符破坏 shell。无 root/写失败静默返回 false。
      */
-    fun writeThreadRules(text: String): Boolean {
-        val b64 = android.util.Base64.encodeToString(
-            text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-        )
-        return shOk("mkdir -p $CTS_DIR; echo '$b64' | base64 -d > $THREAD_RULES; chmod 0644 $THREAD_RULES; rm -f $THREAD_RULES_OLD; touch $CTS_DIR")
-    }
+    fun writeThreadRules(text: String): Boolean = writeTextAtomic(
+        THREAD_RULES,
+        text,
+        "chmod 0644 ${shellQuote(THREAD_RULES)}; rm -f ${shellQuote(THREAD_RULES_OLD)}; touch ${shellQuote(CTS_DIR)}",
+    )
 
     /** 读回守护侧规则文件(免 root 优先, 失败再 root 读); 不存在返回空串。 */
     fun readThreadRules(): String {
@@ -425,12 +425,11 @@ object RootShell {
     private const val THREAD_PRIO_RULES = "$CTS_DIR/thread_priority_rules.conf"
 
     /** 把实时优先级规则文本推给守护(落到 $THREAD_PRIO_RULES); 守护按 mtime/size 变化热重载。 */
-    fun writeThreadPriorityRules(text: String): Boolean {
-        val b64 = android.util.Base64.encodeToString(
-            text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-        )
-        return shOk("mkdir -p $CTS_DIR; echo '$b64' | base64 -d > $THREAD_PRIO_RULES; chmod 0644 $THREAD_PRIO_RULES; touch $CTS_DIR")
-    }
+    fun writeThreadPriorityRules(text: String): Boolean = writeTextAtomic(
+        THREAD_PRIO_RULES,
+        text,
+        "chmod 0644 ${shellQuote(THREAD_PRIO_RULES)}; touch ${shellQuote(CTS_DIR)}",
+    )
 
     /** 读回守护侧实时优先级规则文件; 不存在返回空串。 */
     fun readThreadPriorityRules(): String {
@@ -458,10 +457,11 @@ object RootShell {
             .put("plan", plan)
             .put("expires_at", expiresAt)
             .toString()
-        val b64 = android.util.Base64.encodeToString(
-            json.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
+        return writeTextAtomic(
+            DAEMON_AUTH,
+            json,
+            "chmod 0600 ${shellQuote(DAEMON_AUTH)}; touch ${shellQuote(CTS_DIR)}",
         )
-        return shOk("mkdir -p $AI_DIR; echo '$b64' | base64 -d > $DAEMON_AUTH; chmod 0600 $DAEMON_AUTH; touch $CTS_DIR")
     }
 
     /** 守护是否在运行：直接查进程(daemon 已不再写 daemon.alive 心跳)。 */

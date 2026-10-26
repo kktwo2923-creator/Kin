@@ -54,11 +54,12 @@ fun AppsScreen() {
     val blacklist by PrefsExt.blacklistFlow(ctx).collectAsState(initial = emptySet())
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            globalMode = RootShell.readGlobalMode()
-            val m = RootShell.readPerApp()
-            withContext(Dispatchers.Main) { profiles.clear(); profiles.putAll(m) }
+        val loaded = withContext(Dispatchers.IO) {
+            RootShell.readGlobalMode() to RootShell.readPerApp()
         }
+        globalMode = loaded.first
+        profiles.clear()
+        profiles.putAll(loaded.second)
     }
 
     LaunchedEffect(Unit) {

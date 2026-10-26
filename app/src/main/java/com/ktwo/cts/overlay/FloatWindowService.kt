@@ -329,21 +329,31 @@ class FloatWindowService : Service() {
     private suspend fun sampleLoop() {
         var tick = 0L
         while (scope.isActive) {
-            val snap = runCatching { MetricReader.snapshot(cellCount) }.getOrNull()
-            val batt = runCatching { SysfsReader.batteryTempC() }.getOrDefault(-999.0)
-            val needProc = tick % 2 == 0L &&
-                activeTypes.any { it == OverlayType.PROCESS || it == OverlayType.THREAD }
-            // Metric: 进程窗定高列表 top-30 / 线程窗 96~126dp 滚动列表
-            val procs = if (needProc && activeTypes.contains(OverlayType.PROCESS))
-                // 候选覆盖全部进程(按应用枚举): 不按 CPU 名次截断, 过滤出"应用"后才不漏(悬浮窗最终最多显示 48 条)
-                runCatching { ProcSampler.topProcesses(400) }.getOrNull() else null
-            // 先用无障碍刷新前台 pkg/pid, 再列该前台 App 自身进程(pid 固定)的内部 TID 线程
-            if (activeTypes.contains(OverlayType.THREAD)) refreshForeground(tick)
-            val thrs = if (needProc && activeTypes.contains(OverlayType.THREAD))
-                runCatching { ProcSampler.topThreads(24, fgPid) }.getOrNull() else null
-            val data = TickData(snap, batt, procs, thrs, fgPkg, fgLabel, fgPid)
-            withContext(Dispatchers.Main) {
-                windows.values.forEach { runCatching { it.win.onTick(data) } }
+            try {
+                // 电芯数只在设置里改, 不必每秒读 DataStore; 30s 跟上校准, 避免悬浮窗功耗一直用旧倍率。
+                if (tick % 30L == 0L) {
+                    cellCount = runCatching { Prefs.cellCount(this@FloatWindowService) }.getOrDefault(cellCount)
+                }
+                val snap = runCatching { MetricReader.snapshot(cellCount) }.getOrNull()
+                val batt = runCatching { SysfsReader.batteryTempC() }.getOrDefault(-999.0)
+                val needProc = tick % 2 == 0L &&
+                    activeTypes.any { it == OverlayType.PROCESS || it == OverlayType.THREAD }
+                // Metric: 进程窗定高列表 top-30 / 线程窗 96~126dp 滚动列表
+                val procs = if (needProc && activeTypes.contains(OverlayType.PROCESS))
+                    // 候选覆盖全部进程(按应用枚举): 不按 CPU 名次截断, 过滤出"应用"后才不漏(悬浮窗最终最多显示 48 条)
+                    runCatching { ProcSampler.topProcesses(400) }.getOrNull() else null
+                // 先用无障碍刷新前台 pkg/pid, 再列该前台 App 自身进程(pid 固定)的内部 TID 线程
+                if (activeTypes.contains(OverlayType.THREAD)) refreshForeground(tick)
+                val thrs = if (needProc && activeTypes.contains(OverlayType.THREAD))
+                    runCatching { ProcSampler.topThreads(24, fgPid) }.getOrNull() else null
+                val data = TickData(snap, batt, procs, thrs, fgPkg, fgLabel, fgPid)
+                withContext(Dispatchers.Main) {
+                    windows.values.forEach { runCatching { it.win.onTick(data) } }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 单帧采样失败不把整条刷新循环打死
             }
             tick++
             delay(1000)

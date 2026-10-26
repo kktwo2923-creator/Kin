@@ -53,21 +53,26 @@ object MetricReader {
         private var lastIdle = -1L
         private var lastTotal = -1L
         private var lastRatio = 0f   // 上次算出的负载比(0..1);total 未增长时直接返回它, 避免异常值
+        private var hasRatio = false
 
-        /** 返回 0..1 的负载比;total 未增长(采样过短 / 重复数据)时返回上次结果, 不计算差分。 */
+        /**
+         * 返回 0..1 的负载比。首帧没有基线时返回 null(调用方显示未知, 而不是假的 0%)。
+         * total 未增长(采样过短 / 重复数据)时返回上次结果, 不计算差分。
+         */
         @Synchronized
-        fun diff(idle: Long, total: Long): Float {
+        fun diff(idle: Long, total: Long): Float? {
             val prevIdle = lastIdle
             val prevTotal = lastTotal
             lastIdle = idle
             lastTotal = total
-            // 首帧(无上次值)或 total 未增长(采样间隔太短 / 同一批数据被重复处理)→ 不计算差分, 返回上次结果
-            if (prevIdle < 0 || total <= prevTotal) return lastRatio
+            if (prevIdle < 0) return null
+            if (total <= prevTotal) return if (hasRatio) lastRatio else null
             val dTotal = (total - prevTotal).toDouble()
             val dIdle = (idle - prevIdle).toDouble()
-            if (dTotal <= 0) return lastRatio
+            if (dTotal <= 0) return if (hasRatio) lastRatio else null
             val ratio = ((dTotal - dIdle) / dTotal).toFloat().coerceIn(0f, 1f)
             lastRatio = ratio
+            hasRatio = true
             return ratio
         }
     }
@@ -104,7 +109,7 @@ object MetricReader {
         val idle = parts[3] + (parts.getOrElse(4) { 0L })      // idle + iowait
         val total = parts.sum()
         // P2-18: 用 CpuLoadDiffer 差分(diff 内部 @Synchronized 自锁, total 未增长时返回上次结果, 防止负值或 100%+)
-        val ratio = cpuLoadDiffer.diff(idle, total)
+        val ratio = cpuLoadDiffer.diff(idle, total) ?: return -1
         return (ratio * 100f).toInt().coerceIn(0, 100)
     }
 
@@ -169,8 +174,10 @@ object MetricReader {
                 val idle = parts[3] + parts[4]
                 val total = parts.sum()
                 // P2-18: 用 CpuLoadDiffer 差分, total 未增长时返回上次结果, 防止负值或 100%+
+                // 首帧没有基线 → 保持 -1, 避免悬浮窗先闪一拍假的 0%。
                 val differ = coreLoadDiffer.getOrPut(id) { CpuLoadDiffer() }
-                out[id] = (differ.diff(idle, total) * 100f).toInt().coerceIn(0, 100)
+                val ratio = differ.diff(idle, total) ?: continue
+                out[id] = (ratio * 100f).toInt().coerceIn(0, 100)
             }
         }
         return out

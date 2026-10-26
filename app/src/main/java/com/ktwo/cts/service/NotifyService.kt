@@ -72,8 +72,9 @@ class NotifyService : Service() {
                     delay(4000)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    // 静默, 继续下一轮
+                } catch (_: Exception) {
+                    // 异常时也要让出, 否则 root 失败会把这条协程打成忙等。
+                    delay(4000)
                 }
             }
         }

@@ -100,13 +100,14 @@ fun HomeDashboard(modifier: Modifier = Modifier) {
                     }
                     clusterHist = m
                 }
-                val list = withContext(Dispatchers.IO) {
+                val sampled = withContext(Dispatchers.IO) {
                     runCatching {
-                        rooted = RootShell.isRooted()
-                        if (rooted) ProcSampler.topProcesses(5) else emptyList()
-                    }.getOrDefault(emptyList())
+                        val ok = RootShell.isRooted()
+                        ok to if (ok) ProcSampler.topProcesses(5) else emptyList()
+                    }.getOrDefault(true to emptyList())
                 }
-                procs = list
+                rooted = sampled.first
+                procs = sampled.second
                 delay(1000)
             }
         }
