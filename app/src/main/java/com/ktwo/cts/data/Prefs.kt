@@ -18,8 +18,9 @@ object Prefs {
     private val NOTIFY_KEY       = booleanPreferencesKey("notify_enabled")
 
     // 智能调度(auto)是否开启。【底栏 tab 集的唯一可信来源】——
-    // 由 App 开关时写入 + 启动时从 root 探测一次同步。不在 UI 热路径里反复读 root shell:
-    // shell 偶发失败会让判定在 true/false 间抖动, 导致 tab 集乱切、页面被弹回。
+    // 由 App 开关时写入 + 冷启动时 probeSmartOn（只看 mode.txt）同步一次。
+    // 不在 UI 热路径里反复读 root shell: shell 偶发失败会让判定在 true/false 间抖动,
+    // 导致 tab 集乱切、页面被弹回。
     // 返回 null = 尚未写入(启动探测前), 此时调用方不应据此跳转。
     private val SMART_KEY = booleanPreferencesKey("smart_enabled")
     fun smartEnabledFlow(ctx: Context): Flow<Boolean?> =
@@ -309,6 +310,16 @@ object Prefs {
         ctx.dataStore.data.map { it[SMART_SURVEY_SNOOZE_KEY] ?: 0L }
     suspend fun setSmartSurveySnooze(ctx: Context, ts: Long) {
         ctx.dataStore.edit { it[SMART_SURVEY_SNOOZE_KEY] = ts }
+    }
+
+    // 开智能前的四档（powersave/balance/performance/fast）。关智能写回 mode.txt。
+    // 空 / 非四档 = 没有快照，调用方才用 balance。不要把 auto 记在这里。
+    private val PRE_SMART_MODE_KEY = stringPreferencesKey("pre_smart_mode")
+    suspend fun preSmartMode(ctx: Context): String? =
+        PerAppStar.fourOrNull(ctx.dataStore.data.first()[PRE_SMART_MODE_KEY])
+    suspend fun setPreSmartMode(ctx: Context, mode: String) {
+        val four = PerAppStar.fourOrNull(mode) ?: return
+        ctx.dataStore.edit { it[PRE_SMART_MODE_KEY] = four }
     }
 
     // 智能调度首次开启时间(ms): 0 = 未记录。用于「运行满 24 小时后提示问卷」判据。

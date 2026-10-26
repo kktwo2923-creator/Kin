@@ -146,17 +146,21 @@ class ScheduleService : Service() {
         val ctx = this@ScheduleService
         if (pkg in builtinIgnored || pkg in imePackages) return
         val bl = PrefsExt.blacklist(ctx)
+        val global = globalScene()
+        // mode.txt=auto 时兜底调度也不改写 mode.txt，也不套用 perapp 画像。
+        if (global == "auto") {
+            if (lastDispatched != "auto") applyAndUpdate("auto", "$pkg(智能)")
+            return
+        }
         if (pkg in bl) {
             // 黑名单=不接管:回到全局模式,而不是停留在上一个(常为灭屏/前一应用的省电)模式
-            val g = RootShell.readGlobalMode()
-            if (g.isNotBlank() && g != lastDispatched) applyAndUpdate(g, "$pkg(黑名单·跟随全局)")
+            if (global.isNotBlank() && global != lastDispatched) applyAndUpdate(global, "$pkg(黑名单·跟随全局)")
             return
         }
 
         val profiles = RootShell.readPerApp()
         val perApp = profiles[pkg]
-        val target = if (perApp.isNullOrEmpty() || perApp == "follow")
-            RootShell.readGlobalMode() else perApp
+        val target = if (perApp.isNullOrEmpty() || perApp == "follow") global else perApp
         if (target.isBlank()) return
 
         if (target == lastDispatched) return
@@ -164,7 +168,16 @@ class ScheduleService : Service() {
         applyAndUpdate(target, pkg)
     }
 
+    /** 全局情景只认 mode.txt。读不到才退回 perapp 的 `*` 行。 */
+    private fun globalScene(): String {
+        val file = RootShell.readModeFile()
+        if (!file.isNullOrBlank()) return file
+        return RootShell.readGlobalMode()
+    }
+
     private suspend fun dispatchScreenOff() {
+        // 智能档开着时灭屏不把 mode.txt 改成 powersave。
+        if (globalScene() == "auto") return
         applyAndUpdate("powersave", "(灭屏)")
     }
 

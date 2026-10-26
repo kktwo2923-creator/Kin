@@ -2,6 +2,8 @@
 // cpu_max_little / cpu_max_big 单位是 MHz(守护写入前已从 kHz 换算), 展示时不要再 /1000。
 // 电量/电流/温度/频率上限只在 mode.txt=auto 且 fsm 非空、不是 INACTIVE 时出数字;
 // timestamp 年龄 ageS>10 时这些数字灰显并标「已过期」。
+// mode=auto 且 fsm 空/INACTIVE 持续约 5s，主文案改为故障态「智能档未接管」，
+// 并提示检查 AutoMode.enable 与守护；短于 5s 显示「正在接管…」，不用静默的「智能调度未激活」。
 // 健壮性约定: root 读取失败时保留上一份数据并标注"Ns 前", 不清空面板; 状态、存活与模式一次往返取回。
 package com.ktwo.cts.ui
 
@@ -101,7 +103,7 @@ internal data class AutoStatus(
     }
 }
 
-private val FSM_STATES = listOf(
+internal val FSM_STATES = listOf(
     "DEEP_IDLE" to "空闲",
     "LIGHT_IDLE" to "低负载",
     "MODERATE" to "中负载",
@@ -118,6 +120,9 @@ fun AutoMonitorScreen() {
     var fail by remember { mutableStateOf<RootShell.AutoStatusRead.Fail?>(null) }   // 失败原因
     var nowS by remember { mutableStateOf(0L) }                // 当前时刻(秒), 驱动数据年龄刷新
     var mode by remember { mutableStateOf<String?>(null) }     // mode.txt; null = 还没读到, 不拿来否决
+    // mode=auto 且 fsm 空/INACTIVE 的起始时刻。0 = 当前不在这段故障观察里。
+    var inactiveSinceMs by remember { mutableLongStateOf(0L) }
+    var inactiveForMs by remember { mutableLongStateOf(0L) }
     val ctx = LocalContext.current
     LaunchedEffect(Unit) {
         while (true) {
@@ -134,9 +139,28 @@ fun AutoMonitorScreen() {
             }
             read.alive?.let { alive = it }
             read.mode?.let { mode = it }
+            val shownMode = read.mode ?: mode
+            val shownFsm = if (parsed.valid) parsed.fsm else st.fsm
+            if (AutoMonitorMetrics.shouldTrackTakeover(shownMode, shownFsm)) {
+                if (inactiveSinceMs == 0L) inactiveSinceMs = System.currentTimeMillis()
+            } else {
+                inactiveSinceMs = 0L
+            }
             nowS = System.currentTimeMillis() / 1000
             // 读失败时退避: 不再继续每分钟 40 次去挤那个正被长命令占用的 su 会话。
             delay(if (readFail == 0) 1500 else 3000)
+        }
+    }
+    // 状态轮询是 1.5s 一次。故障阈值按墙钟走，避免要再等一轮才翻文案。
+    LaunchedEffect(inactiveSinceMs) {
+        val since = inactiveSinceMs
+        if (since == 0L) {
+            inactiveForMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            inactiveForMs = (System.currentTimeMillis() - since).coerceAtLeast(0L)
+            delay(250)
         }
     }
 
@@ -152,7 +176,7 @@ fun AutoMonitorScreen() {
         SectionTitle("智能调度监控")
 
         val modeNow = mode
-        val fsmLive = st.fsm.isNotBlank() && !st.fsm.equals("INACTIVE", ignoreCase = true)
+        val fsmLive = AutoMonitorMetrics.fsmLive(st.fsm)
         val modeIsAuto = modeNow?.equals("auto", ignoreCase = true) == true
         // 数据年龄按 daemon 写入时刻算: 读失败时它自然变大, 守护息屏慢 tick 时也能正确体现。
         val ageS = if (st.ts > 0 && nowS >= st.ts) (nowS - st.ts).toInt() else -1
@@ -164,27 +188,19 @@ fun AutoMonitorScreen() {
         val metricsSuppressed = st.valid && !numbersOk
         val noRoot = fail == RootShell.AutoStatusRead.Fail.NO_ROOT
         val noFile = fail == RootShell.AutoStatusRead.Fail.NO_FILE
-        val stateLabel = when {
-            alive == false -> "守护未运行"
-            numbersOk && fsmLive -> FSM_STATES.firstOrNull { it.first == st.fsm }?.second ?: st.fsm
-            modeNow != null && !modeIsAuto -> {
-                val known = Mode.entries.firstOrNull { it.key.equals(modeNow, ignoreCase = true) }
-                "整档 · " + (known?.label ?: modeNow)
-            }
-            st.valid && !fsmLive -> "智能调度未激活"
-            st.resolved.isNotBlank() && !st.resolved.equals("fsm", ignoreCase = true) ->
-                "整档 · " + Mode.fromKey(st.resolved).label
-            noRoot -> "读取失败 · 未获得 ROOT"
-            // 刚开启/刚开机时文件还没生成, 前两轮先当"读取中", 避免一闪而过的误报
-            noFile -> if (readFail >= 2) "无实时数据 · 智能调度未开启" else "正在读取…"
-            readFail > 0 -> "读取失败 · 重试中"
-            else -> "正在读取…"
-        }
-        val suppressReason = when {
-            alive == false -> "守护未运行，不展示调频数值"
-            modeNow != null && !modeIsAuto -> "当前不是智能调度，不展示调频数值"
-            else -> "FSM 未激活，不展示调频数值"
-        }
+        val fault = AutoMonitorMetrics.takeoverFault(modeNow, st.fsm, inactiveForMs, alive)
+        val stateLabel = AutoMonitorMetrics.headline(
+            daemonAlive = alive,
+            mode = modeNow,
+            fsm = st.fsm,
+            inactiveForMs = inactiveForMs,
+            resolved = st.resolved,
+            valid = st.valid,
+            readFail = readFail,
+            noRoot = noRoot,
+            noFile = noFile,
+        )
+        val suppressReason = AutoMonitorMetrics.suppressHint(alive, modeNow, st.fsm, inactiveForMs)
         val fgLine = if (modeNow != null && !modeIsAuto) {
             ForegroundStatusLine.text(st.policyReason, st.profile, st.fgPkg) { pkg ->
                 runCatching {
@@ -208,7 +224,7 @@ fun AutoMonitorScreen() {
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = when {
-                        alive == false -> MaterialTheme.colorScheme.error
+                        alive == false || fault != null -> MaterialTheme.colorScheme.error
                         expired -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                         else -> MaterialTheme.colorScheme.primary
                     },
@@ -246,8 +262,9 @@ fun AutoMonitorScreen() {
                     Text(
                         hint,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (st.valid && readFail == 0) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.error,
+                        color = if (st.valid && readFail == 0 && fault == null)
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
                     )
                 }
             }
@@ -375,15 +392,90 @@ private fun MonBar(
 private fun hhmm(min: Int): String =
     if (min in 0..1439) "%02d:%02d".format(min / 60, min % 60) else "—"
 
+internal data class TakeoverFault(val label: String, val hint: String)
+
 /**
  * 监控页实时数字的门闩, 与界面分开以便对照 AC。
  * - [showNumbers]: mode.txt 已读到且不是 auto, 或 fsm 为空/INACTIVE, 或守护确认未运行 → false。
  *   mode==null 表示这一轮没读到模式, 不据此藏数字。
+ * - [takeoverFault]: mode=auto 且 fsm 空/INACTIVE 持续达到约 5s 的故障态，文案不同于「智能调度未激活」。
  * - [expired]: ageS>10(等于 10 仍算未过期)。ageS<0 表示没有 timestamp。
  * - [telemetryFresh]: 当前帧有效且未过期。非 auto 的电量/电流/温度只在此时出 ≥0 的数值。
  * - [capLabel]: cpu_max_* 已是 MHz, 原样拼进文案, 不再 /1000。
  */
 internal object AutoMonitorMetrics {
+    /** mode=auto 且 fsm 仍空/INACTIVE 达到这个墙钟时间后，改展示故障态。 */
+    const val TAKEOVER_FAULT_AFTER_MS = 5_000L
+    const val TAKEOVER_FAULT_LABEL = "智能档未接管"
+    const val TAKEOVER_FAULT_HINT = "检查 AutoMode.enable 与守护进程"
+    const val TAKEOVER_PENDING_LABEL = "正在接管…"
+
+    fun fsmLive(fsm: String): Boolean =
+        fsm.isNotBlank() && !fsm.equals("INACTIVE", ignoreCase = true)
+
+    /** mode.txt 已是 auto，但这帧 fsm 还没进六态。用墙钟累计，不用 status 文件的 ageS。 */
+    fun shouldTrackTakeover(mode: String?, fsm: String): Boolean =
+        mode?.equals("auto", ignoreCase = true) == true && !fsmLive(fsm)
+
+    /**
+     * 故障态。短于 [TAKEOVER_FAULT_AFTER_MS] 返回 null（界面用「正在接管…」）。
+     * 守护确认没在跑时返回 null，界面另用「守护未运行」，不和这条故障文案混在一起。
+     */
+    fun takeoverFault(
+        mode: String?,
+        fsm: String,
+        inactiveForMs: Long,
+        daemonAlive: Boolean?,
+    ): TakeoverFault? {
+        if (daemonAlive == false) return null
+        if (!shouldTrackTakeover(mode, fsm)) return null
+        if (inactiveForMs < TAKEOVER_FAULT_AFTER_MS) return null
+        return TakeoverFault(TAKEOVER_FAULT_LABEL, TAKEOVER_FAULT_HINT)
+    }
+
+    fun headline(
+        daemonAlive: Boolean?,
+        mode: String?,
+        fsm: String,
+        inactiveForMs: Long,
+        resolved: String,
+        valid: Boolean,
+        readFail: Int,
+        noRoot: Boolean,
+        noFile: Boolean,
+    ): String {
+        val live = fsmLive(fsm)
+        val modeIsAuto = mode?.equals("auto", ignoreCase = true) == true
+        val numbersOk = showNumbers(mode, fsm, daemonAlive)
+        return when {
+            daemonAlive == false -> "守护未运行"
+            numbersOk && live -> FSM_STATES.firstOrNull { it.first == fsm }?.second ?: fsm
+            takeoverFault(mode, fsm, inactiveForMs, daemonAlive) != null -> TAKEOVER_FAULT_LABEL
+            modeIsAuto && !live -> TAKEOVER_PENDING_LABEL
+            mode != null && !modeIsAuto -> {
+                val known = Mode.entries.firstOrNull { it.key.equals(mode, ignoreCase = true) }
+                "整档 · " + (known?.label ?: mode)
+            }
+            valid && !live -> "智能调度未激活"
+            resolved.isNotBlank() && !resolved.equals("fsm", ignoreCase = true) ->
+                "整档 · " + Mode.fromKey(resolved).label
+            noRoot -> "读取失败 · 未获得 ROOT"
+            noFile -> if (readFail >= 2) "无实时数据 · 智能调度未开启" else "正在读取…"
+            readFail > 0 -> "读取失败 · 重试中"
+            else -> "正在读取…"
+        }
+    }
+
+    fun suppressHint(daemonAlive: Boolean?, mode: String?, fsm: String, inactiveForMs: Long): String {
+        if (daemonAlive == false) return "守护未运行，不展示调频数值"
+        if (mode != null && !mode.equals("auto", ignoreCase = true)) return "当前不是智能调度，不展示调频数值"
+        takeoverFault(mode, fsm, inactiveForMs, daemonAlive)?.let { return it.hint }
+        if (mode?.equals("auto", ignoreCase = true) == true && !fsmLive(fsm)) {
+            return "正在接管智能档，暂不展示调频数值"
+        }
+        return "FSM 未激活，不展示调频数值"
+    }
+
     fun showNumbers(mode: String?, fsm: String, daemonAlive: Boolean?): Boolean {
         if (daemonAlive == false) return false
         if (fsm.isBlank() || fsm.equals("INACTIVE", ignoreCase = true)) return false

@@ -108,6 +108,10 @@ object RootShell {
         return ok
     }
 
+    /**
+     * 旧脚本旁路文件。首页 / 通知 / 快捷切换不要用它当「当前模式」或「全局模式」，
+     * 那些展示走 [readModeFile]。
+     */
     fun currentMode(): String =
         shOut("cat /data/coreturbo_powermode 2>/dev/null").firstOrNull()?.trim().orEmpty()
 
@@ -259,17 +263,13 @@ object RootShell {
         return shOk("mkdir -p $AI_DIR; echo '$s' > $AI_DIR/thermal_headroom.txt")
     }
 
-    /** 写回整个画像表 + 全局默认;base64 落地避免特殊字符破坏 shell。 */
+    /**
+     * 写回整个画像表 + `*` 行。`*` 只保留四档 token，auto 会被收成已有四档或 balance。
+     * 不写 mode.txt。
+     */
     fun writePerApp(profiles: Map<String, String>, globalMode: String): Boolean {
-        val sb = StringBuilder()
-        sb.append("# 应用画像: 包名 模式 (由 OnePlus V Pro App 管理)\n")
-        sb.append("# 模式: powersave/balance/performance/fast/game_heavy/game_lite/video/social/reading/music\n")
-        sb.append("* ").append(globalMode).append("\n\n")
-        for ((pkg, mode) in profiles) {
-            if (pkg.isBlank() || mode.isBlank() || mode == "follow") continue
-            sb.append(pkg).append(" ").append(mode).append("\n")
-        }
-        return writeTextAtomic(PERAPP, sb.toString())
+        val text = com.ktwo.cts.data.PerAppStar.render(profiles, globalMode, readGlobalMode())
+        return writeTextAtomic(PERAPP, text)
     }
 
     fun setPerApp(pkg: String, mode: String, globalMode: String): Boolean {
@@ -296,8 +296,8 @@ object RootShell {
     }
 
     /**
-     * 只改全局默认模式(perapp 的 * 行),保留所有已配置的应用画像。
-     * 用于"智能档"总开关: 切到 auto / 切回 balance 时持久化全局默认,跨重启保持。
+     * 只改 perapp 的 `*` 行，保留已配置的应用画像。不写 mode.txt。
+     * `*` 只接受四档；传入 auto 时保留文件里已有的四档，没有才写成 balance。
      */
     fun setGlobalMode(globalMode: String): Boolean = writePerApp(readPerApp(), globalMode)
 
@@ -685,27 +685,21 @@ object RootShell {
     fun readAutoStatusSnapshot(): AutoStatusRead {
         val aliveSep = "@@KIN_ALIVE@@"
         val modeSep = "@@KIN_MODE@@"
+        val aiSep = com.ktwo.cts.data.AutoStatusSource.AI
+        val rootSep = com.ktwo.cts.data.AutoStatusSource.ROOT
         val out = execTimed(
             3,
-            // 新路径(AI/)优先, 老模块写在根目录 → 回退旧路径; 同一往返再取守护存活与 mode.txt。
-            // mode.txt 是当前情景模式。离开 auto 后 auto_status 会停更, 不能拿它的 resolved 当模式。
-            "sh -c 'if [ -s $AI_DIR/auto_status.txt ]; then cat $AI_DIR/auto_status.txt 2>/dev/null; " +
-                "else cat $CTS_DIR/auto_status.txt 2>/dev/null; fi; " +
+            // 同一往返取出 AI/ 与根目录两份 auto_status，再加上守护存活与 mode.txt。
+            // 展示用较新的一帧（见 AutoStatusSource）；mode.txt 才是当前情景，不用 resolved 顶替。
+            "sh -c 'echo $aiSep; cat $AI_DIR/auto_status.txt 2>/dev/null; " +
+                "echo $rootSep; cat $CTS_DIR/auto_status.txt 2>/dev/null; " +
                 "echo $aliveSep; pidof Kinetic 2>/dev/null; echo $modeSep; " +
                 "cat $CTS_DIR/mode.txt 2>/dev/null'"
         )
-        val aliveAt = out.indexOf(aliveSep)
-        val modeAt = out.indexOf(modeSep)
-        if (aliveAt >= 0) {
-            val pidEnd = if (modeAt > aliveAt) modeAt else out.length
-            val raw = out.substring(0, aliveAt).trim()
-            val pid = out.substring(aliveAt + aliveSep.length, pidEnd).trim()
-            // 有存活分隔符 = shell 确实跑起来了。mode 分隔符缺失时不覆盖调用方上次读到的模式。
-            val mode = if (modeAt > aliveAt) {
-                out.substring(modeAt + modeSep.length).trim().lineSequence().firstOrNull()?.trim().orEmpty()
-            } else null
-            return if (raw.isNotEmpty()) AutoStatusRead(raw, pid.isNotEmpty(), null, mode)
-            else AutoStatusRead("", pid.isNotEmpty(), AutoStatusRead.Fail.NO_FILE, mode)
+        val parts = com.ktwo.cts.data.AutoStatusSource.parse(out)
+        if (parts.shellOk) {
+            return if (parts.raw.isNotEmpty()) AutoStatusRead(parts.raw, parts.alive, null, parts.mode)
+            else AutoStatusRead("", parts.alive, AutoStatusRead.Fail.NO_FILE, parts.mode)
         }
         // 没有分隔符: 这条复合命令没跑起来(个别 ROM 的 sh -c 嵌套/超时包装会失败) —— 退回旧式分开读,
         // 保证不比旧版本差; 仍失败才判定 root 不可用。这一轮不猜 mode, 交给调用方保留上次。
@@ -754,8 +748,9 @@ object RootShell {
      * 判定前台包名当前生效的模式,镜像 daemon 优先级:黑名单→跟随全局;perapp 覆盖优先于
      * config 画像;都没有则基础(全局)模式。仅用于通知/悬浮窗显示,近似即可。
      */
-    fun resolveActiveMode(fg: String): ActiveMode {
-        val global = readModeFile() ?: readGlobalMode()
+    fun resolveActiveMode(fg: String): ActiveMode? {
+        // 通知上的全局情景只认 mode.txt。读不到返回 null，调用方保留上次，不用 perapp `*` 或 coreturbo 顶上。
+        val global = readModeFile() ?: return null
         // auto 模式「智能/FSM 独占」: 不套 App 画像/perapp,一律显示智能档(与 daemon 行为一致)。
         if (global == "auto") return ActiveMode(false, "auto")
         if (fg.isBlank()) return ActiveMode(false, global)

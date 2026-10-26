@@ -23,6 +23,13 @@ class CtsApp : Application() {
                 runCatching { com.ktwo.cts.root.RootShell.detectSoc() }
                 // AI/ 子目录迁移: 老版本运行数据在 CTS_DIR 根目录, 统一搬进 AI/, 早于任何 perapp 读取
                 runCatching { com.ktwo.cts.root.RootShell.migrateAiDirIfNeeded() }
+                // 冷启动把 Prefs.smartEnabled 对齐 mode.txt。读不到文件就保持原值，不把开关猜成关。
+                runCatching {
+                    val on = com.ktwo.cts.root.RootShell.probeSmartOn() ?: return@runCatching
+                    kotlinx.coroutines.runBlocking {
+                        com.ktwo.cts.data.Prefs.setSmartEnabled(this@CtsApp, on)
+                    }
+                }
                 // 自动 root 授权无障碍前台推送: 未启用则用 root 写 secure settings 开启, 省去手动去系统设置。
                 runCatching {
                     if (com.ktwo.cts.root.RootShell.isRooted()

@@ -4,8 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ktwo.cts.data.AutoModeCfg
-import com.ktwo.cts.data.ModeFile
 import com.ktwo.cts.data.Prefs
+import com.ktwo.cts.data.SmartModeSwitch
 import com.ktwo.cts.root.RootShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 智能档(自动模式)设置 ViewModel。
  *  - editing 是内存编辑副本,改旋钮只动它;点"保存"才读-改-写回 config.json(触发 daemon inotify 热重载)。
- *  - 总开关(smartEnabled)即时切换全局模式 auto<->balance,并把当前设置一并落盘。
+ *  - 总开关(smartEnabled):开智能先把 AutoMode.enable 落盘并读回 true，才写 mode.txt=auto；
+ *    关智能回到开智能前记下的四档（无快照才是 balance）。不把 auto 写进 perapp `*`。
  *  - 与 CpuControlVm 一致:写盘后备份到私有目录,供 BootReceiver 开机恢复。
  */
 class AutoModeVm(app: Application) : AndroidViewModel(app) {
@@ -43,6 +44,13 @@ class AutoModeVm(app: Application) : AndroidViewModel(app) {
     val switchMessage: StateFlow<String?> = _switchMessage.asStateFlow()
 
     private val switching = AtomicBoolean(false)
+
+    /**
+     * 关智能要回到的四档 key（powersave/balance/performance/fast）。
+     * null = 还没有「进智能前」快照，关闭时才用均衡。
+     */
+    private val _restoreModeKey = MutableStateFlow<String?>(null)
+    val restoreModeKey: StateFlow<String?> = _restoreModeKey.asStateFlow()
 
     /** editing 与已保存的 cfg 是否有差异(供"保存"按钮高亮/启用)。 */
     private val _dirty = MutableStateFlow(false)
@@ -106,42 +114,34 @@ class AutoModeVm(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun syncSmartFromModeFile() {
+        _restoreModeKey.value = Prefs.preSmartMode(getApplication())
         val probed = withContext(Dispatchers.IO) { RootShell.probeSmartOn() } ?: return
         _smartEnabled.value = probed
         Prefs.setSmartEnabled(getApplication(), probed)
     }
 
     /**
-     * 总开关:开 = 全局切到智能档(auto);关 = 切回均衡(balance)。
-     * 开启时先把当前设置落盘(确保 AutoMode 块存在且 enable=true),再写 mode.txt。
-     * 写入或读回失败时开关留在原状态，并由 switchMessage 提示。
+     * 总开关。开：先记下当前非 auto 的 mode.txt，再写 AutoMode.enable=true 并读回，
+     * 两步都成功才写 mode.txt=auto。关：写回快照四档，没有快照才写 balance。
+     * 不把 auto 写进 perapp `*`。任一步失败开关留在原状态，并由 switchMessage 提示。
      */
     fun setSmartEnabled(on: Boolean) {
         if (!switching.compareAndSet(false, true)) return
         val previous = _smartEnabled.value
         viewModelScope.launch {
             try {
-                val result = runCatching {
-                    if (on) {
-                        // 落盘当前设置(强制 enable=true),保证 auto 真正接管。写覆盖层 settings.json。
-                        val editing = _editing.value.copy(enable = true)
-                        com.ktwo.cts.data.KinSettings.updateOverlay(getApplication()) { raw ->
-                            editing.mergeInto(raw)
-                        }
-                    }
-                    val target = if (on) "auto" else "balance"
-                    withContext(Dispatchers.IO) {
-                        // powercfg.sh 可继续调用，失败只记日志，不决定开关。写在 setMode 之前，
-                        // 避免旧脚本在读回校验之后把 mode.txt 再盖掉。
-                        RootShell.runPowercfgBestEffort(target)
-                        val written = RootShell.setMode(target)
-                        if (written is ModeFile.Result.Ok) {
-                            RootShell.setGlobalMode(target)    // 持久化全局默认,跨重启保持
-                        }
-                        written
-                    }
-                }.getOrElse { ModeFile.Result.WriteFailed("exception") }
-                if (result is ModeFile.Result.Ok) {
+                val outcome = runCatching {
+                    val gate = SmartModeSwitch(switchIo())
+                    if (on) gate.enable() else gate.disable()
+                }.getOrElse {
+                    SmartModeSwitch.SwitchOutcome(
+                        ok = false,
+                        message = "写入失败，已恢复开关",
+                        smartOn = false,
+                    )
+                }
+                _restoreModeKey.value = Prefs.preSmartMode(getApplication())
+                if (outcome.ok) {
                     _smartEnabled.value = on
                     Prefs.setSmartEnabled(getApplication<Application>(), on)
                     // 记录首次开启时间(智能策略问卷「运行满一天再提示」判据), 只记第一次。
@@ -151,11 +151,56 @@ class AutoModeVm(app: Application) : AndroidViewModel(app) {
                     reload()
                 } else {
                     _smartEnabled.value = previous
-                    _switchMessage.value = ModeFile.userMessage(result)
+                    _switchMessage.value = outcome.message
+                    // enable 已落盘但 mode 没切成 auto：内存副本跟上，避免下次保存把 enable 写回 false。
+                    if (outcome.overlayWritten) {
+                        val fixed = _editing.value.copy(enable = true)
+                        _editing.value = fixed
+                        _cfg.value = fixed
+                        _dirty.value = false
+                    }
                 }
             } finally {
                 switching.set(false)
             }
+        }
+    }
+
+    private fun switchIo() = object : SmartModeSwitch.Io {
+        override suspend fun readMode() =
+            withContext(Dispatchers.IO) { RootShell.readModeFile() }
+
+        override suspend fun writeMode(mode: String) =
+            withContext(Dispatchers.IO) { RootShell.setMode(mode) }
+
+        override suspend fun writeEnableTrue(): Boolean {
+            val editing = _editing.value.copy(enable = true)
+            return com.ktwo.cts.data.KinSettings.updateOverlay(getApplication()) { raw ->
+                editing.mergeInto(raw)
+            }
+        }
+
+        override suspend fun readEnable() = withContext(Dispatchers.IO) {
+            com.ktwo.cts.data.SmartModeEnable.parse(RootShell.readSettingsRaw())
+        }
+
+        override suspend fun readSnapshot() = Prefs.preSmartMode(getApplication())
+
+        override suspend fun writeSnapshot(mode: String) {
+            Prefs.setPreSmartMode(getApplication(), mode)
+        }
+
+        override suspend fun runPowercfg(mode: String) {
+            // 脚本失败只记日志，不决定开关。必须写在 setMode 之前，
+            // 避免旧脚本在读回校验之后把 mode.txt 再盖掉。
+            withContext(Dispatchers.IO) { RootShell.runPowercfgBestEffort(mode) }
+        }
+
+        override suspend fun readStar() =
+            withContext(Dispatchers.IO) { RootShell.readGlobalMode() }
+
+        override suspend fun writeStarFour(mode: String) {
+            withContext(Dispatchers.IO) { RootShell.setGlobalMode(mode) }
         }
     }
 

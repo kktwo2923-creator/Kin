@@ -66,7 +66,8 @@ class NotifyService : Service() {
                         }
                         RootShell.resolveActiveMode(fg)
                     }
-                    if (active.key != modeKey || active.isProfile != isProfile) {
+                    // mode.txt 读不到时保留上次展示，不用 perapp / coreturbo 顶上。
+                    if (active != null && (active.key != modeKey || active.isProfile != isProfile)) {
                         modeKey = active.key; isProfile = active.isProfile; updateNotification()
                     }
                     delay(4000)
