@@ -153,6 +153,7 @@ object RootShell {
      * 先把全文写到同目录临时文件, 成功后再 mv 覆盖目标。
      * 直接 `>` 重定向会先截断目标, 守护 inotify 可能读到半截 JSON/规则。
      * [after] 只在 mv 成功后执行(chmod / touch 等常量命令)。
+     * 失败用 `false` 而不是 `exit`: libsu 持久 shell 里 exit 会杀掉整个会话。
      */
     private fun writeTextAtomic(path: String, text: String, after: String = ""): Boolean {
         val b64 = android.util.Base64.encodeToString(
@@ -164,7 +165,7 @@ object RootShell {
         return shOk(
             "mkdir -p ${shellQuote(parent)}; " +
                 "if echo '$b64' | base64 -d > ${shellQuote(tmp)} && mv -f ${shellQuote(tmp)} ${shellQuote(path)}; then $done; " +
-                "else rm -f ${shellQuote(tmp)}; exit 1; fi"
+                "else rm -f ${shellQuote(tmp)}; false; fi"
         )
     }
 

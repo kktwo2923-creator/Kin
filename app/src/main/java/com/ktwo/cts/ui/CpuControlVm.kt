@@ -190,10 +190,13 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
         if (gpuPrefetching || now < gpuMissUntil) return emptyList()
         gpuPrefetching = true
         viewModelScope.launch(Dispatchers.IO) {
-            loadGpuFreqs()
-            if (gpuFreqCache == null) gpuMissUntil = android.os.SystemClock.uptimeMillis() + 5_000L
-            _sysfsGen.value = _sysfsGen.value + 1
-            gpuPrefetching = false
+            try {
+                loadGpuFreqs()
+                if (gpuFreqCache == null) gpuMissUntil = android.os.SystemClock.uptimeMillis() + 5_000L
+                _sysfsGen.value = _sysfsGen.value + 1
+            } finally {
+                gpuPrefetching = false
+            }
         }
         return emptyList()
     }
