@@ -33,6 +33,7 @@ import org.json.JSONObject
 /**
  * auto_status.txt 的轻量视图(只取本页需要的字段)。
  * 解析约定与监控页(AutoMonitorScreen 的私有 AutoStatus)一致, 但独立实现, 不动监控页。
+ * cpu_max_* 的单位见仓库 STATUS_PROTOCOL.md: 已是 MHz, 不是 kHz。本页不展示这两个数。
  */
 data class SmartLiveStatus(
     val fsm: String = "",          // 当前 FSM 状态名(daemon 写大写, 比较时忽略大小写)
@@ -41,8 +42,8 @@ data class SmartLiveStatus(
     val nightSamples: Int = 0,
     val nightSleep: Int = -1,      // 学到的就寝时刻(当日分钟数 0..1439), -1 = 未学到
     val nightWake: Int = -1,       // 学到的起床时刻(当日分钟数), -1 = 未学到
-    val cpuMaxLittle: Int = 0,     // 当前生效频率上限(kHz)
-    val cpuMaxBig: Int = 0,
+    val cpuMaxLittle: Int = 0,     // 当前生效频率上限, 单位 MHz(auto_status 已是 MHz, 不要再 /1000)
+    val cpuMaxBig: Int = 0,        // 当前生效频率上限, 单位 MHz
     val valid: Boolean = false,
 ) {
     companion object {

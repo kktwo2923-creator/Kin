@@ -625,6 +625,7 @@ object RootShell {
         val raw: String = "",
         val alive: Boolean? = null,   // null = 本轮未取到, 调用方保留上次判定
         val fail: Fail? = null,
+        val mode: String? = null,     // mode.txt 首行; null = 本轮没读到, 调用方保留上次
     ) {
         enum class Fail {
             NO_ROOT,      // su 未授权 / 会话失效 —— cat 根本跑不起来
@@ -640,23 +641,32 @@ object RootShell {
      * 失败时给出具体原因, 面板据此显示"未授权 ROOT"/"智能调度未开启"而不是笼统的"读取失败"。
      */
     fun readAutoStatusSnapshot(): AutoStatusRead {
-        val sep = "@@KIN_ALIVE@@"
+        val aliveSep = "@@KIN_ALIVE@@"
+        val modeSep = "@@KIN_MODE@@"
         val out = execTimed(
             3,
-            // 新路径(AI/)优先, 老模块写在根目录 → 回退旧路径; 再取守护存活
+            // 新路径(AI/)优先, 老模块写在根目录 → 回退旧路径; 同一往返再取守护存活与 mode.txt。
+            // mode.txt 是当前情景模式。离开 auto 后 auto_status 会停更, 不能拿它的 resolved 当模式。
             "sh -c 'if [ -s $AI_DIR/auto_status.txt ]; then cat $AI_DIR/auto_status.txt 2>/dev/null; " +
-                "else cat $CTS_DIR/auto_status.txt 2>/dev/null; fi; echo $sep; pidof Kinetic 2>/dev/null'"
+                "else cat $CTS_DIR/auto_status.txt 2>/dev/null; fi; " +
+                "echo $aliveSep; pidof Kinetic 2>/dev/null; echo $modeSep; " +
+                "cat $CTS_DIR/mode.txt 2>/dev/null'"
         )
-        val i = out.indexOf(sep)
-        if (i >= 0) {
-            val raw = out.substring(0, i).trim()
-            val pid = out.substring(i + sep.length).trim()
-            // 有分隔符 = shell 确实跑起来了, 存活判定可信。
-            return if (raw.isNotEmpty()) AutoStatusRead(raw, pid.isNotEmpty())
-            else AutoStatusRead("", pid.isNotEmpty(), AutoStatusRead.Fail.NO_FILE)
+        val aliveAt = out.indexOf(aliveSep)
+        val modeAt = out.indexOf(modeSep)
+        if (aliveAt >= 0) {
+            val pidEnd = if (modeAt > aliveAt) modeAt else out.length
+            val raw = out.substring(0, aliveAt).trim()
+            val pid = out.substring(aliveAt + aliveSep.length, pidEnd).trim()
+            // 有存活分隔符 = shell 确实跑起来了。mode 分隔符缺失时不覆盖调用方上次读到的模式。
+            val mode = if (modeAt > aliveAt) {
+                out.substring(modeAt + modeSep.length).trim().lineSequence().firstOrNull()?.trim().orEmpty()
+            } else null
+            return if (raw.isNotEmpty()) AutoStatusRead(raw, pid.isNotEmpty(), null, mode)
+            else AutoStatusRead("", pid.isNotEmpty(), AutoStatusRead.Fail.NO_FILE, mode)
         }
         // 没有分隔符: 这条复合命令没跑起来(个别 ROM 的 sh -c 嵌套/超时包装会失败) —— 退回旧式分开读,
-        // 保证不比旧版本差; 仍失败才判定 root 不可用。
+        // 保证不比旧版本差; 仍失败才判定 root 不可用。这一轮不猜 mode, 交给调用方保留上次。
         val raw = readAutoStatus().trim()
         val alive = daemonAlive()
         if (raw.isNotEmpty()) return AutoStatusRead(raw, alive)
