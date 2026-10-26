@@ -26,25 +26,27 @@
 
 ## 非 auto 的前台行
 
-`mode.txt` 不是 `auto` 时，FSM 数值仍然隐藏。状态卡在档位名下面加一行，不另开数字：
+对照 Kin-Daemon PR #3 的 `writeManualForeground`。`mode.txt` 不是 `auto` 时，FSM 数值仍然隐藏。状态卡在档位名下面加一行：
 
 - `policy_reason=fengchi_takeover`：`前台：<应用标签> · 风驰游戏（系统接管）`
-- 否则 `profile` 有值且不是 `follow`：`前台：<应用标签> · <画像名>`（已知 key 用界面上的中文名，未知 key 原文）
-- 否则：`前台：<应用标签> · 跟随全局`
+- `policy_reason=profile` 且 `profile` 非空：`前台：<应用标签> · <画像名>`（已知 key 用界面上的中文名，未知 key 原文）
+- `policy_reason=global`，或 `profile` 为空：`前台：<应用标签> · 跟随全局`
 
 包名空着时标签写成「—」。应用标签来自本机 PackageManager，解析失败则退回包名。
 
-解析这些可选字段，缺任何一个都不崩、不当成整帧失败：
+手动帧字段（缺任何一个都不崩）：
 
 | Key | 含义 |
 | --- | --- |
-| `fsm` | 状态名。`INACTIVE` 或空时不展示 FSM 数字 |
-| `mode` | 本帧模式。守护若只写了 `resolved`（Kin-Daemon 1f040a7 的现状），App 用它补 `mode` |
-| `fg_pkg` | 前台包名。守护若只写了 `foreground_package`，App 用它补 `fg_pkg` |
-| `profile` | 画像 key，例如 `game_heavy` |
-| `policy_reason` | `fengchi_takeover` 表示风驰游戏由系统接管 |
-| `oiface` | `0` / `1`。缺字段或不是整数时当作没有，不显示成 0 |
+| `fsm` | 固定 `INACTIVE`。不展示 FSM 数字 |
+| `mode` | 基础档。与 `resolved` 是同一个 token |
+| `resolved` | 与 `mode` 相同。auto 实时帧仍可能是 `fsm`，不当成情景模式 |
+| `fg_pkg` | 前台包名。非 auto 帧只有这个键，不读 `foreground_package` |
+| `profile` | 画像 key。空串表示跟随全局 |
+| `policy_reason` | `fengchi_takeover` / `profile` / `global` |
+| `oiface` | `0` / `1`。缺字段或不是整数时当作没有 |
+| `batt` / `cur_ma` / `temp` | 手动帧写 `-1`，界面显示「—」 |
 
 ## 负数
 
-实时指标和状态数值小于 0（含哨兵 `-1`）显示「—」，不显示负号数字。`0` 仍是有效读数。这包括监控页的温度、电量、占用、负载、电流、频率上限，以及省电倾向 / 学习程度这类状态条。
+实时指标和状态数值小于 0（含哨兵 `-1`）显示「—」，不显示负号数字。`0` 仍是有效读数。手动帧的电量、电流、温度是 `-1`，监控页这三行显示「—」。离开 auto 后若快照里仍是旧的正数，同样不把该正数画出来。

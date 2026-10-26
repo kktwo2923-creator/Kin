@@ -30,6 +30,15 @@ class StatusTextTest {
     }
 
     @Test
+    fun manualTelemetryMinusOneIsDash() {
+        assertEquals("—", AutoMonitorMetrics.tempText(-1, false))
+        assertEquals("—", AutoMonitorMetrics.battText(-1, false, false))
+        assertEquals("—", AutoMonitorMetrics.currentText(-1, true, false))
+        assertEquals("—", AutoMonitorMetrics.tempText(-1, true))
+        assertFalse(AutoMonitorMetrics.currentText(-1, false, true).contains("-1"))
+    }
+
+    @Test
     fun frequencyCapHidesNegativeMhz() {
         assertEquals("频率上限 小核 — · 大核 —", AutoMonitorMetrics.capLabel(-1, -1))
         assertEquals("频率上限 小核 — · 大核 2211MHz", AutoMonitorMetrics.capLabel(-1, 2211))

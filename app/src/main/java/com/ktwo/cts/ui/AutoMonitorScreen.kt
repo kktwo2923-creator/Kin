@@ -26,9 +26,9 @@ import kotlinx.coroutines.withContext
 internal data class AutoStatus(
     val resolved: String = "",
     val fsm: String = "",
-    /** 本帧模式。规格字段 mode；守护 1f040a7 只写 resolved 时用它补上。 */
+    /** 本帧模式。手动帧里 mode 与 resolved 是同一个 token。 */
     val mode: String = "",
-    /** 前台包名。规格字段 fg_pkg；守护现写 foreground_package 时用它补上。 */
+    /** 前台包名。非 auto 帧只有 fg_pkg，不用 auto 帧的 foreground_package。 */
     val fgPkg: String = "",
     val profile: String = "",
     val policyReason: String = "",
@@ -69,8 +69,12 @@ internal data class AutoStatus(
             val resolved = opt("resolved")
             val fsm = opt("fsm")
             // 缺字段留空/null，不因某一键缺失整帧失败。
-            val mode = opt("mode").ifEmpty { resolved }
-            val fgPkg = opt("fg_pkg").ifEmpty { opt("foreground_package") }
+            // 手动帧 resolved 与 mode 相同。auto 实时帧的 resolved=fsm，不当成情景模式。
+            val modeField = opt("mode")
+            val mode = modeField.ifEmpty {
+                if (resolved.equals("fsm", ignoreCase = true)) "" else resolved
+            }
+            val fgPkg = opt("fg_pkg")
             val oifaceRaw = m["oiface"]?.trim()
             return AutoStatus(
                 resolved = resolved,
@@ -307,26 +311,27 @@ fun AutoMonitorScreen() {
         SectionTitle(if (expired) "实时指标 · 已过期" else "实时指标")
         if (metricsSuppressed) {
             TonalCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    suppressReason,
-                    Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        suppressReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // 手动帧这三项是 -1，显示「—」。离开 auto 的失效帧里若仍是旧正数，同样不展示。
+                    MonRow("温度", AutoMonitorMetrics.tempText(st.temp, false))
+                    MonRow("电量", AutoMonitorMetrics.battText(st.batt, st.charging, false))
+                    MonRow("电流", AutoMonitorMetrics.currentText(st.curMa, st.charging, false))
+                }
             }
         } else {
             TonalCard(modifier = Modifier.fillMaxWidth().alpha(if (expired) 0.38f else 1f)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MonRow("温度", if (showNumbers) StatusText.number(st.temp, "℃") else StatusText.MISSING)
-                    MonRow("电量", if (showNumbers && st.batt >= 0) "${st.batt}%${if (st.charging) " (充电)" else ""}" else StatusText.MISSING)
+                    MonRow("温度", AutoMonitorMetrics.tempText(st.temp, showNumbers))
+                    MonRow("电量", AutoMonitorMetrics.battText(st.batt, st.charging, showNumbers))
                     MonRow("GPU 占用", if (showNumbers) StatusText.number(st.gpu, "%") else StatusText.MISSING)
                     MonRow("CPU 占用", if (showNumbers) StatusText.number(st.cpuBusy, "%") else StatusText.MISSING)
                     MonRow("系统负载", if (showNumbers) StatusText.number(st.load1) else StatusText.MISSING)
-                    MonRow("电流", when {
-                        !showNumbers || st.curMa < 0 -> StatusText.MISSING
-                        st.charging -> "充电 ${st.curMa} mA"
-                        else -> "放电 ${st.curMa} mA"
-                    })
+                    MonRow("电流", AutoMonitorMetrics.currentText(st.curMa, st.charging, showNumbers))
                     MonRow("屏幕", if (!showNumbers) StatusText.MISSING else if (st.screen == 0) "息屏" else "亮屏")
                     if (showNumbers && st.lowbat) MonRow("低电省电", "已触发")
                 }
@@ -388,6 +393,20 @@ internal object AutoMonitorMetrics {
 
     fun capLabel(littleMhz: Int, bigMhz: Int): String =
         "频率上限 小核 ${mhz(littleMhz)} · 大核 ${mhz(bigMhz)}"
+
+    /** 手动帧与失效帧：负数（含 -1）或当前不该出实时数字时显示「—」。 */
+    fun tempText(temp: Int, live: Boolean): String =
+        if (!live || temp < 0) StatusText.MISSING else "${temp}℃"
+
+    fun battText(batt: Int, charging: Boolean, live: Boolean): String {
+        if (!live || batt < 0) return StatusText.MISSING
+        return "${batt}%${if (charging) " (充电)" else ""}"
+    }
+
+    fun currentText(curMa: Int, charging: Boolean, live: Boolean): String {
+        if (!live || curMa < 0) return StatusText.MISSING
+        return if (charging) "充电 ${curMa} mA" else "放电 ${curMa} mA"
+    }
 
     private fun mhz(v: Int): String = if (v < 0) StatusText.MISSING else "${v}MHz"
 }

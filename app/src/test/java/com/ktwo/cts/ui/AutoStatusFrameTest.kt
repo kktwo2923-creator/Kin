@@ -43,34 +43,57 @@ class AutoStatusFrameTest {
     }
 
     @Test
-    fun fallsBackToCurrentDaemonKeys() {
-        // Kin-Daemon 1f040a7 写 resolved / foreground_package，还没有 mode / fg_pkg / oiface。
+    fun manualFrameUsesFgPkgAndMatchingResolved() {
+        // Kin-Daemon PR #3 writeManualForeground：无 foreground_package，resolved 与 mode 相同。
+        val raw = """
+            resolved=balance
+            mode=balance
+            fsm=INACTIVE
+            fg_pkg=com.tencent.tmgp.sgame
+            profile=game_heavy
+            policy_reason=fengchi_takeover
+            oiface=1
+            alpha=-1
+            cpu_max_little=-1
+            cpu_max_big=-1
+            batt=-1
+            cur_ma=-1
+            temp=-1
+            foreground_package=com.stale.auto
+        """.trimIndent()
+        val st = AutoStatus.parse(raw)
+        assertEquals("balance", st.mode)
+        assertEquals(st.mode, st.resolved)
+        assertEquals("com.tencent.tmgp.sgame", st.fgPkg)
+        assertEquals("game_heavy", st.profile)
+        assertEquals("fengchi_takeover", st.policyReason)
+        assertEquals(1, st.oiface)
+        assertEquals(-1, st.batt)
+        assertEquals(-1, st.curMa)
+        assertEquals(-1, st.temp)
+    }
+
+    @Test
+    fun foregroundPackageAloneDoesNotFillFgPkg() {
         val raw = """
             resolved=balance
             fsm=INACTIVE
             foreground_package=com.demo.game
-            policy_reason=fengchi_takeover
-            oiface=nope
+            policy_reason=global
         """.trimIndent()
         val st = AutoStatus.parse(raw)
         assertEquals("balance", st.mode)
-        assertEquals("com.demo.game", st.fgPkg)
-        assertNull(st.oiface)
-        assertEquals("", st.profile)
+        assertEquals("balance", st.resolved)
+        assertEquals("", st.fgPkg)
+        assertEquals("global", st.policyReason)
     }
 
     @Test
-    fun specKeysWinOverDaemonAliases() {
-        val raw = """
-            mode=performance
-            resolved=balance
-            fg_pkg=com.app.spec
-            foreground_package=com.app.daemon
-        """.trimIndent()
-        val st = AutoStatus.parse(raw)
-        assertEquals("performance", st.mode)
-        assertEquals("balance", st.resolved)
-        assertEquals("com.app.spec", st.fgPkg)
+    fun autoResolvedFsmIsNotABaseMode() {
+        val st = AutoStatus.parse("resolved=fsm\nfsm=GAMING\nforeground_package=com.live\n")
+        assertEquals("", st.mode)
+        assertEquals("fsm", st.resolved)
+        assertEquals("", st.fgPkg)
     }
 
     @Test
@@ -93,23 +116,52 @@ class AutoStatusFrameTest {
         )
         assertEquals(
             "前台：视频App · 视频",
-            ForegroundStatusLine.text("", "video", "com.video", { "视频App" }),
+            ForegroundStatusLine.text("profile", "video", "com.video", { "视频App" }),
         )
         assertEquals(
             "前台：桌面 · 跟随全局",
-            ForegroundStatusLine.text("", "", "com.launcher", { "桌面" }),
+            ForegroundStatusLine.text("global", "", "com.launcher", { "桌面" }),
         )
         assertEquals(
             "前台：桌面 · 跟随全局",
-            ForegroundStatusLine.text("frame_target", "follow", "com.launcher", { "桌面" }),
+            ForegroundStatusLine.text("global", "game_heavy", "com.launcher", { "桌面" }),
+        )
+        assertEquals(
+            "前台：桌面 · 跟随全局",
+            ForegroundStatusLine.text("profile", "", "com.launcher", { "桌面" }),
         )
         assertEquals(
             "前台：— · 跟随全局",
-            ForegroundStatusLine.text("", "", "  "),
+            ForegroundStatusLine.text("global", "", "  "),
         )
         assertEquals(
             "前台：com.unknown · custom_profile",
-            ForegroundStatusLine.text("", "custom_profile", "com.unknown") { throw IllegalStateException("pm") },
+            ForegroundStatusLine.text("profile", "custom_profile", "com.unknown") { throw IllegalStateException("pm") },
         )
+    }
+
+    @Test
+    fun manualFrameNegativeBattCurrentTempRenderAsDash() {
+        val raw = """
+            mode=balance
+            resolved=balance
+            fsm=INACTIVE
+            fg_pkg=com.tencent.tmgp.sgame
+            policy_reason=global
+            batt=-1
+            cur_ma=-1
+            temp=-1
+        """.trimIndent()
+        val st = AutoStatus.parse(raw)
+        assertEquals("—", AutoMonitorMetrics.tempText(st.temp, false))
+        assertEquals("—", AutoMonitorMetrics.battText(st.batt, false, false))
+        assertEquals("—", AutoMonitorMetrics.currentText(st.curMa, false, false))
+        assertTrue(!AutoMonitorMetrics.tempText(st.temp, false).contains("-1"))
+        assertTrue(!AutoMonitorMetrics.battText(st.batt, true, false).contains("-1"))
+        assertTrue(!AutoMonitorMetrics.currentText(st.curMa, true, false).contains("-1"))
+        assertEquals("41℃", AutoMonitorMetrics.tempText(41, true))
+        assertEquals("77%", AutoMonitorMetrics.battText(77, false, true))
+        assertEquals("放电 510 mA", AutoMonitorMetrics.currentText(510, false, true))
+        assertEquals("—", AutoMonitorMetrics.tempText(41, false))
     }
 }

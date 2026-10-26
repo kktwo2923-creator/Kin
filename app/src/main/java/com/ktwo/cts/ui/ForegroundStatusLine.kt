@@ -3,9 +3,9 @@ package com.ktwo.cts.ui
 import com.ktwo.cts.data.Mode
 
 /**
- * mode≠auto 时状态卡上的前台行。
- * policy_reason=fengchi_takeover → 「前台：<标签> · 风驰游戏（系统接管）」
- * 否则画像名，没有画像或 follow → 「跟随全局」。
+ * mode≠auto 时状态卡上的前台行。policy_reason 与守护手动帧一致：
+ * fengchi_takeover / profile / global。
+ * global，或 profile 为空 → 「跟随全局」；profile → 画像名。
  * 包名空缺时标签用「—」，不抛异常。
  */
 internal object ForegroundStatusLine {
@@ -21,10 +21,12 @@ internal object ForegroundStatusLine {
         } else {
             runCatching { labelOf(pkg) }.getOrDefault(pkg).ifBlank { pkg }
         }
-        val suffix = if (policyReason.trim().equals("fengchi_takeover", ignoreCase = true)) {
-            "风驰游戏（系统接管）"
-        } else {
-            profileName(profile)
+        val reason = policyReason.trim()
+        val prof = profile.trim()
+        val suffix = when {
+            reason.equals("fengchi_takeover", ignoreCase = true) -> "风驰游戏（系统接管）"
+            reason.equals("global", ignoreCase = true) || prof.isEmpty() -> "跟随全局"
+            else -> profileName(prof)
         }
         return "前台：$label · $suffix"
     }
