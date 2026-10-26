@@ -1,6 +1,7 @@
 package com.ktwo.cts.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -162,6 +163,46 @@ class AutoStatusFrameTest {
         assertEquals("41℃", AutoMonitorMetrics.tempText(41, true))
         assertEquals("77%", AutoMonitorMetrics.battText(77, false, true))
         assertEquals("放电 510 mA", AutoMonitorMetrics.currentText(510, false, true))
+        // live=false 只表示这一帧已过期、不能当当前读数，不是「非 auto 一律不出正数」。
         assertEquals("—", AutoMonitorMetrics.tempText(41, false))
+    }
+
+    @Test
+    fun nonAutoFrameShowsFreshBattAndHidesFsmNumbers() {
+        val raw = """
+            mode=balance
+            resolved=balance
+            fsm=INACTIVE
+            fg_pkg=com.demo.game
+            policy_reason=global
+            batt=72
+            cur_ma=410
+            temp=36
+            gpu=55
+            cpu_max_little=1800
+            cpu_max_big=2400
+            timestamp=1000
+        """.trimIndent()
+        val st = AutoStatus.parse(raw)
+        val fresh = AutoMonitorMetrics.telemetryFresh(st.valid, 2)
+        assertTrue(fresh)
+        assertEquals("72%", AutoMonitorMetrics.battText(st.batt, st.charging, fresh))
+        assertTrue(AutoMonitorMetrics.battText(st.batt, st.charging, fresh).contains("72"))
+        assertEquals("36℃", AutoMonitorMetrics.tempText(st.temp, fresh))
+        assertEquals("放电 410 mA", AutoMonitorMetrics.currentText(st.curMa, st.charging, fresh))
+
+        val missing = AutoStatus.parse(raw.replace("batt=72", "batt=-1"))
+        val missingFresh = AutoMonitorMetrics.telemetryFresh(missing.valid, 0)
+        assertEquals("—", AutoMonitorMetrics.battText(missing.batt, missing.charging, missingFresh))
+        assertFalse(AutoMonitorMetrics.battText(missing.batt, true, missingFresh).contains("-1"))
+
+        val fsmVisible = st.valid && AutoMonitorMetrics.showNumbers(st.mode, st.fsm, true)
+        assertFalse(fsmVisible)
+        assertFalse(fsmVisible && (st.cpuMaxLittle > 0 || st.cpuMaxBig > 0))
+        assertEquals("—", if (fsmVisible) StatusText.number(st.gpu, "%") else StatusText.MISSING)
+
+        val stale = AutoMonitorMetrics.telemetryFresh(st.valid, 11)
+        assertFalse(stale)
+        assertEquals("—", AutoMonitorMetrics.battText(st.batt, st.charging, stale))
     }
 }

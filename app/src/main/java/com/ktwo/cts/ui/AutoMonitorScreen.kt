@@ -181,9 +181,9 @@ fun AutoMonitorScreen() {
             else -> "正在读取…"
         }
         val suppressReason = when {
-            alive == false -> "守护未运行，不展示实时指标"
-            modeNow != null && !modeIsAuto -> "当前不是智能调度，不展示实时指标"
-            else -> "FSM 未激活，不展示实时指标"
+            alive == false -> "守护未运行，不展示调频数值"
+            modeNow != null && !modeIsAuto -> "当前不是智能调度，不展示调频数值"
+            else -> "FSM 未激活，不展示调频数值"
         }
         val fgLine = if (modeNow != null && !modeIsAuto) {
             ForegroundStatusLine.text(st.policyReason, st.profile, st.fgPkg) { pkg ->
@@ -306,10 +306,12 @@ fun AutoMonitorScreen() {
             }
         }
 
-        // 实时指标。离开 auto / FSM 未激活时不展示数字(含同一快照里的 GPU/CPU/负载/屏幕)。
+        // 实时指标。离开 auto / FSM 未激活时仍隐藏 FSM 数值(频率上限、六状态、GPU/CPU/负载/屏幕)。
+        // 电量、电流、温度保留，只用当前帧：未过期且 ≥0 出数值，<0（含 -1）或已过期显示「—」。
         // 仍在 auto 且快照 ageS>10 时数字保留, 但整卡灰显, 标题标「已过期」。
         SectionTitle(if (expired) "实时指标 · 已过期" else "实时指标")
         if (metricsSuppressed) {
+            val telemetryFresh = AutoMonitorMetrics.telemetryFresh(st.valid, ageS)
             TonalCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -317,10 +319,9 @@ fun AutoMonitorScreen() {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    // 手动帧这三项是 -1，显示「—」。离开 auto 的失效帧里若仍是旧正数，同样不展示。
-                    MonRow("温度", AutoMonitorMetrics.tempText(st.temp, false))
-                    MonRow("电量", AutoMonitorMetrics.battText(st.batt, st.charging, false))
-                    MonRow("电流", AutoMonitorMetrics.currentText(st.curMa, st.charging, false))
+                    MonRow("温度", AutoMonitorMetrics.tempText(st.temp, telemetryFresh))
+                    MonRow("电量", AutoMonitorMetrics.battText(st.batt, st.charging, telemetryFresh))
+                    MonRow("电流", AutoMonitorMetrics.currentText(st.curMa, st.charging, telemetryFresh))
                 }
             }
         } else {
@@ -379,6 +380,7 @@ private fun hhmm(min: Int): String =
  * - [showNumbers]: mode.txt 已读到且不是 auto, 或 fsm 为空/INACTIVE, 或守护确认未运行 → false。
  *   mode==null 表示这一轮没读到模式, 不据此藏数字。
  * - [expired]: ageS>10(等于 10 仍算未过期)。ageS<0 表示没有 timestamp。
+ * - [telemetryFresh]: 当前帧有效且未过期。非 auto 的电量/电流/温度只在此时出 ≥0 的数值。
  * - [capLabel]: cpu_max_* 已是 MHz, 原样拼进文案, 不再 /1000。
  */
 internal object AutoMonitorMetrics {
@@ -391,10 +393,16 @@ internal object AutoMonitorMetrics {
 
     fun expired(ageS: Int): Boolean = ageS > 10
 
+    /** 当前这一帧还能当实时读数。过期帧（ageS>10）不用，避免把离开 auto 后留下的旧正数画出来。 */
+    fun telemetryFresh(valid: Boolean, ageS: Int): Boolean = valid && !expired(ageS)
+
     fun capLabel(littleMhz: Int, bigMhz: Int): String =
         "频率上限 小核 ${mhz(littleMhz)} · 大核 ${mhz(bigMhz)}"
 
-    /** 手动帧与失效帧：负数（含 -1）或当前不该出实时数字时显示「—」。 */
+    /**
+     * [live] 表示读数来自当前未过期帧，不是「模式是否为 auto」。
+     * 值 < 0（含 -1）或帧已过期时显示「—」。
+     */
     fun tempText(temp: Int, live: Boolean): String =
         if (!live || temp < 0) StatusText.MISSING else "${temp}℃"
 
