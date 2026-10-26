@@ -209,13 +209,27 @@ class NotifyService : Service() {
                         return@setOnClickListener
                     }
                     scope.launch {
-                        withContext(Dispatchers.IO) {
-                            RootShell.writePerApp(RootShell.readPerApp(), m.key)
-                            RootShell.applyMode(m.key)
+                        val prev = modeKey
+                        val ok = withContext(Dispatchers.IO) {
+                            val profiles = RootShell.readPerApp()
+                            val wrote = RootShell.writePerApp(profiles, m.key)
+                            val applied = RootShell.applyMode(m.key)
+                            if (!applied && wrote) RootShell.writePerApp(profiles, prev)
+                            applied
                         }
-                        modeKey = m.key
-                        updateNotification()
-                        withContext(Dispatchers.Main) { removeOverlay() }
+                        withContext(Dispatchers.Main) {
+                            if (ok) {
+                                modeKey = m.key
+                                updateNotification()
+                            } else {
+                                android.widget.Toast.makeText(
+                                    this@NotifyService,
+                                    "模式切换失败，已恢复",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            removeOverlay()
+                        }
                     }
                 }
             }

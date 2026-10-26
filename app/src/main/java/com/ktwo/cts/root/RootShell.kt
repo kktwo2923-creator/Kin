@@ -57,33 +57,65 @@ object RootShell {
 
     fun execSilent(cmd: String): Boolean = shOk(cmd)
 
-    /** 优先走 /data/powercfg.sh(Scene 接管协议入口),失败则 fallback 到 switch.sh。 */
+    private const val TAG = "RootShell"
+
+    /**
+     * 把全局情景模式写入 mode.txt。只接受 [com.ktwo.cts.data.ModeFile.ALLOWED]。
+     * 顺序：写 mode.txt.tmp → mv 原子替换 → 读回必须等于 v。
+     */
+    fun setMode(v: String): com.ktwo.cts.data.ModeFile.Result =
+        com.ktwo.cts.data.ModeFile.setMode(v, object : com.ktwo.cts.data.ModeFile.Io {
+            override fun writeTemp(contents: String): Boolean = writeTextAtomic(MODE_TMP, contents)
+            override fun commit(): Boolean =
+                shOk("mv -f ${shellQuote(MODE_TMP)} ${shellQuote(MODE_FILE)}")
+            override fun read(): String? = readModeFileRaw()
+        })
+
+    /**
+     * 即时切档。mode.txt 五档以 [setMode] 的写入+读回为准。
+     * powercfg.sh / switch.sh 仍会调用（兼容旧入口），失败只记日志，不决定返回值。
+     * 画像名（game_heavy 等）不是 mode.txt 的值，不写进 mode.txt，仍走脚本并返回脚本结果。
+     */
     fun applyMode(mode: String): Boolean {
         if (mode.isBlank()) return false
-        // ⚠️ 安全(P0-1): mode 来源是 /sdcard 上的 perapp_powermode.txt(用户/其它应用可写),
-        // 直接拼 `sh /data/powercfg.sh $mode` 会 shell 注入(如 "* balance; reboot")。
-        // 强制白名单: 只接受 Mode 枚举定义的 key, 杜绝任意命令执行。
-        val allowed = com.ktwo.cts.data.Mode.entries.any { it.key == mode }
-        if (!allowed) return false
+        // ⚠️ 安全(P0-1): mode 来源可能是可写的 perapp 文件。只接受 Mode 枚举 key，杜绝 shell 注入。
+        val known = com.ktwo.cts.data.Mode.entries.any { it.key == mode }
+        if (!known) return false
+        // 脚本先跑。OPGCE 的 powercfg 可能改写或忽略 mode.txt，最后以 setMode 的读回为准。
+        val scriptOk = runPowercfgBestEffort(mode)
+        val fileResult = if (com.ktwo.cts.data.ModeFile.isAllowed(mode)) setMode(mode) else null
+        if (fileResult != null && fileResult !is com.ktwo.cts.data.ModeFile.Result.Ok) {
+            android.util.Log.w(TAG, "setMode($mode) failed: $fileResult")
+        }
+        return if (fileResult != null) fileResult is com.ktwo.cts.data.ModeFile.Result.Ok else scriptOk
+    }
+
+    /**
+     * 继续调用 /data/powercfg.sh，失败再试模块 switch.sh。
+     * mode.txt 五档的成败看 [setMode]；脚本失败只记日志。
+     */
+    fun runPowercfgBestEffort(mode: String): Boolean {
+        if (mode.isBlank() || com.ktwo.cts.data.Mode.entries.none { it.key == mode }) return false
         if (shOk("[ -s /data/powercfg.sh ] && sh /data/powercfg.sh $mode")) return true
+        android.util.Log.w(TAG, "powercfg.sh failed or missing for $mode")
         // libsu 持久 shell 里 exit 会终止会话,用变量记结果代替 exit
-        return shOk(
+        val ok = shOk(
             "ok=1; for d in /data/adb/modules/Kin /data/adb/ksu/modules/Kin; do" +
             "  [ -s \"\$d/switch.sh\" ] && sh \"\$d/switch.sh\" $mode && ok=0 && break;" +
             " done; [ \"\$ok\" = 0 ]"
         )
+        if (!ok) android.util.Log.w(TAG, "switch.sh failed or missing for $mode")
+        return ok
     }
 
     fun currentMode(): String =
         shOut("cat /data/coreturbo_powermode 2>/dev/null").firstOrNull()?.trim().orEmpty()
 
     /**
-     * 智能档(自动模式)是否开启。【以持久化的全局默认(perapp 的 * 行)为准】——
-     * 它只在开关智能调度时写入, 稳定不抖。不优先读 /data/coreturbo_powermode:
-     * 那是"当前生效档", auto 下会被解析出的基础档/外部电源 App/用户脚本改写,
-     * 据此判断会让 smartOn 反复抖动, 进而误触发底栏 tab 切换与「记录/应用」页跳转。
+     * 智能档是否开启。只看 mode.txt 归一化后是否等于 auto，不读 perapp 的 `*` 行。
+     * 文件读不到时为 false；要区分「读不到」与「不是 auto」用 [probeSmartOn]。
      */
-    fun isSmartOn(): Boolean = readGlobalMode() == "auto"
+    fun isSmartOn(): Boolean = readModeFile() == "auto"
 
     fun moduleInstalled(): Boolean =
         shOk("[ -d /data/adb/modules/Kin ] || [ -d /data/adb/ksu/modules/Kin ]")
@@ -96,6 +128,10 @@ object RootShell {
 
     /** CTS 数据/日志目录 */
     const val CTS_DIR = "/sdcard/Android/Kin"
+
+    /** 情景模式文件。守护 inotify 看这个路径；替换必须先写 mode.txt.tmp 再 mv。 */
+    const val MODE_FILE = "$CTS_DIR/mode.txt"
+    private const val MODE_TMP = "$MODE_FILE.tmp"
 
     /** 运行数据子目录:auto_status / power_log / power_sessions / perapp_powermode 均收于此。 */
     const val AI_DIR = "/sdcard/Android/Kin/AI"
@@ -190,22 +226,28 @@ object RootShell {
 
     /**
      * 探测「智能档是否开启」, 区分"读到了"与"没读到":
-     *   true  = 全局默认是 auto;  false = 读到了其它有效模式;  null = 读不到(root 未就绪/文件不可读)。
-     * 供底栏冷启动判定: null 时调用方应忽略本次, 而不是误判成"关"。
-     * 优先直读文件(部分设备 App 有存储读权限), 失败再走 root；都拿不到 * 行即返回 null。
+     *   true  = mode.txt 是 auto;  false = 读到了其它值;  null = 读不到(root 未就绪/文件不可读)。
+     * null 时调用方应忽略本次, 不要把开关打成关。
      */
     fun probeSmartOn(): Boolean? {
-        val raw = runCatching {
-            val f = java.io.File(PERAPP)
+        val mode = readModeFile() ?: return null
+        return mode == "auto"
+    }
+
+    /** mode.txt 归一化后的 token；文件不存在或读不到返回 null。不读 perapp。 */
+    fun readModeFile(): String? {
+        val raw = readModeFileRaw() ?: return null
+        return com.ktwo.cts.data.ModeFile.normalize(raw).ifEmpty { null }
+    }
+
+    private fun readModeFileRaw(): String? {
+        val direct = runCatching {
+            val f = java.io.File(MODE_FILE)
             if (f.canRead()) f.readText() else null
         }.getOrNull()
-            ?: shOut("cat $PERAPP 2>/dev/null").joinToString("\n").ifBlank { null }
-            ?: return null
-        val star = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("*") }
-            ?: return null
-        val mode = star.split(Regex("\\s+")).getOrNull(1)?.trim()?.ifBlank { null }
-            ?: return null
-        return mode == "auto"
+        if (!direct.isNullOrBlank()) return direct
+        val rooted = shOut("cat ${shellQuote(MODE_FILE)} 2>/dev/null").joinToString("\n")
+        return rooted.ifBlank { null }
     }
 
     /**
@@ -713,7 +755,7 @@ object RootShell {
      * config 画像;都没有则基础(全局)模式。仅用于通知/悬浮窗显示,近似即可。
      */
     fun resolveActiveMode(fg: String): ActiveMode {
-        val global = readGlobalMode()
+        val global = readModeFile() ?: readGlobalMode()
         // auto 模式「智能/FSM 独占」: 不套 App 画像/perapp,一律显示智能档(与 daemon 行为一致)。
         if (global == "auto") return ActiveMode(false, "auto")
         if (fg.isBlank()) return ActiveMode(false, global)

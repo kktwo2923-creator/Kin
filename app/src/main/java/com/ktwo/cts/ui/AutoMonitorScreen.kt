@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.Mode
@@ -22,9 +23,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private data class AutoStatus(
+internal data class AutoStatus(
     val resolved: String = "",
     val fsm: String = "",
+    /** 本帧模式。规格字段 mode；守护 1f040a7 只写 resolved 时用它补上。 */
+    val mode: String = "",
+    /** 前台包名。规格字段 fg_pkg；守护现写 foreground_package 时用它补上。 */
+    val fgPkg: String = "",
+    val profile: String = "",
+    val policyReason: String = "",
+    /** oiface=0/1。缺字段或非数字为 null，不当 0。 */
+    val oiface: Int? = null,
     val bucket: Int = -1,
     val daypart: Int = -1,
     val alpha: Int = -1,
@@ -56,11 +65,21 @@ private data class AutoStatus(
             }
             fun gi(k: String, d: Int = -1) = m[k]?.toIntOrNull() ?: d
             fun gf(k: String, d: Float = -1f) = m[k]?.toFloatOrNull() ?: d
-            val resolved = m["resolved"] ?: ""
-            val fsm = m["fsm"] ?: ""
+            fun opt(k: String) = m[k]?.trim().orEmpty()
+            val resolved = opt("resolved")
+            val fsm = opt("fsm")
+            // 缺字段留空/null，不因某一键缺失整帧失败。
+            val mode = opt("mode").ifEmpty { resolved }
+            val fgPkg = opt("fg_pkg").ifEmpty { opt("foreground_package") }
+            val oifaceRaw = m["oiface"]?.trim()
             return AutoStatus(
                 resolved = resolved,
                 fsm = fsm,
+                mode = mode,
+                fgPkg = fgPkg,
+                profile = opt("profile"),
+                policyReason = opt("policy_reason"),
+                oiface = oifaceRaw?.toIntOrNull(),
                 bucket = gi("bucket"), daypart = gi("daypart"),
                 alpha = gi("alpha"), conf = gi("conf"), temp = gi("temp"), batt = gi("batt"),
                 gpu = gi("gpu"), load1 = gf("load1"), cpuBusy = gi("cpu_busy"), curMa = gi("cur_ma"),
@@ -95,6 +114,7 @@ fun AutoMonitorScreen() {
     var fail by remember { mutableStateOf<RootShell.AutoStatusRead.Fail?>(null) }   // 失败原因
     var nowS by remember { mutableStateOf(0L) }                // 当前时刻(秒), 驱动数据年龄刷新
     var mode by remember { mutableStateOf<String?>(null) }     // mode.txt; null = 还没读到, 不拿来否决
+    val ctx = LocalContext.current
     LaunchedEffect(Unit) {
         while (true) {
             // 一次 root 往返取「状态 + 存活 + 模式」, 失败时保留上一份数据, 绝不清空面板。
@@ -161,6 +181,16 @@ fun AutoMonitorScreen() {
             modeNow != null && !modeIsAuto -> "当前不是智能调度，不展示实时指标"
             else -> "FSM 未激活，不展示实时指标"
         }
+        val fgLine = if (modeNow != null && !modeIsAuto) {
+            ForegroundStatusLine.text(st.policyReason, st.profile, st.fgPkg) { pkg ->
+                runCatching {
+                    val pm = ctx.packageManager
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg)
+            }
+        } else {
+            null
+        }
         // 顶部状态主卡
         TonalCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -179,6 +209,14 @@ fun AutoMonitorScreen() {
                         else -> MaterialTheme.colorScheme.primary
                     },
                 )
+                if (fgLine != null) {
+                    Text(
+                        fgLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 // 频率上限已是 MHz。离开 auto / FSM 未激活时不展示, 避免把停更的封顶当成实时值。
                 if (showNumbers && (st.cpuMaxBig > 0 || st.cpuMaxLittle > 0)) {
                     Text(
@@ -252,8 +290,8 @@ fun AutoMonitorScreen() {
                     val weekend = st.bucket >= 0 && (st.bucket % 2 == 1)
                     MonRow("学习时段", "${periodName(st.daypart)} · ${if (weekend) "周末" else "工作日"}")
                 }
-                // alpha 不设界(可负/可超 1000): 有状态就显示原值, 条按 0..1000 区间截取展示。
-                MonBar("省电倾向", st.alpha, 1000, "越高越省电", hasValue = st.valid)
+                // 负数(含 -1)显示「—」。学习条只在值 ≥ 0 时画出进度。
+                MonBar("省电倾向", st.alpha, 1000, "越高越省电")
                 MonBar("学习程度", st.conf, 1000, "学得越久越准 · 当前时段")
                 MonRow("睡眠时段", when {
                     st.nightSleep >= 0 && st.nightWake >= 0 && st.nightSamples >= 3 ->
@@ -279,17 +317,17 @@ fun AutoMonitorScreen() {
         } else {
             TonalCard(modifier = Modifier.fillMaxWidth().alpha(if (expired) 0.38f else 1f)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MonRow("温度", if (showNumbers && st.temp >= 0) "${st.temp}℃" else "—")
-                    MonRow("电量", if (showNumbers && st.batt >= 0) "${st.batt}%${if (st.charging) " (充电)" else ""}" else "—")
-                    MonRow("GPU 占用", if (showNumbers && st.gpu >= 0) "${st.gpu}%" else "—")
-                    MonRow("CPU 占用", if (showNumbers && st.cpuBusy >= 0) "${st.cpuBusy}%" else "—")
-                    MonRow("系统负载", if (showNumbers && st.load1 >= 0) String.format("%.2f", st.load1) else "—")
+                    MonRow("温度", if (showNumbers) StatusText.number(st.temp, "℃") else StatusText.MISSING)
+                    MonRow("电量", if (showNumbers && st.batt >= 0) "${st.batt}%${if (st.charging) " (充电)" else ""}" else StatusText.MISSING)
+                    MonRow("GPU 占用", if (showNumbers) StatusText.number(st.gpu, "%") else StatusText.MISSING)
+                    MonRow("CPU 占用", if (showNumbers) StatusText.number(st.cpuBusy, "%") else StatusText.MISSING)
+                    MonRow("系统负载", if (showNumbers) StatusText.number(st.load1) else StatusText.MISSING)
                     MonRow("电流", when {
-                        !showNumbers || st.curMa < 0 -> "—"
+                        !showNumbers || st.curMa < 0 -> StatusText.MISSING
                         st.charging -> "充电 ${st.curMa} mA"
                         else -> "放电 ${st.curMa} mA"
                     })
-                    MonRow("屏幕", if (!showNumbers) "—" else if (st.screen == 0) "息屏" else "亮屏")
+                    MonRow("屏幕", if (!showNumbers) StatusText.MISSING else if (st.screen == 0) "息屏" else "亮屏")
                     if (showNumbers && st.lowbat) MonRow("低电省电", "已触发")
                 }
             }
@@ -315,7 +353,7 @@ private fun MonBar(
                 )
             }
             Text(
-                if (hasValue) "$value / $max" else "—",
+                if (hasValue && value >= 0) "$value / $max" else StatusText.MISSING,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -349,7 +387,9 @@ internal object AutoMonitorMetrics {
     fun expired(ageS: Int): Boolean = ageS > 10
 
     fun capLabel(littleMhz: Int, bigMhz: Int): String =
-        "频率上限 小核 ${littleMhz}MHz · 大核 ${bigMhz}MHz"
+        "频率上限 小核 ${mhz(littleMhz)} · 大核 ${mhz(bigMhz)}"
+
+    private fun mhz(v: Int): String = if (v < 0) StatusText.MISSING else "${v}MHz"
 }
 
 private fun periodName(daypart: Int): String = when (daypart) {
