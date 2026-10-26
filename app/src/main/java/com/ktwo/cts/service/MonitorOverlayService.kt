@@ -51,7 +51,12 @@ class MonitorOverlayService : Service() {
             val (px0, py0) = Prefs.monPos(this@MonitorOverlayService)
             withContext(Dispatchers.Main) { buildOverlay(items, opacity, textSize, px0, py0) }
             // 刷新循环
+            var tick = 0L
             while (isActive) {
+                if (tick % 30L == 0L && tick != 0L) {
+                    cellCount = runCatching { Prefs.cellCount(this@MonitorOverlayService) }.getOrDefault(cellCount)
+                }
+                tick++
                 val snap = runCatching { MetricReader.snapshot(cellCount) }.getOrNull()
                 if (snap != null) {
                     val texts = items.associateWith { format(it, snap) }

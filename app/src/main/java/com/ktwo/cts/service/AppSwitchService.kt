@@ -22,6 +22,9 @@ import com.ktwo.cts.root.RootShell
 class AppSwitchService : AccessibilityService() {
 
     private val main = Handler(Looper.getMainLooper())
+    private val bg = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "kin-a11y-io").apply { isDaemon = true }
+    }
     private var lastPkg: String = ""
 
     // 息屏判定: 息屏时前台不会变, 且 daemon 息屏本就不读前台 —— 此时重推 topapp.txt 只会每 10s 白白
@@ -71,7 +74,7 @@ class AppSwitchService : AccessibilityService() {
         if (android.os.Build.VERSION.SDK_INT < 30) return
         val hr = runCatching { power.getThermalHeadroom(10) }.getOrDefault(Float.NaN)
         if (hr.isNaN() || hr < 0f) return                 // 限频/不支持 → 不推(守护 30s 后作废旧值)
-        Thread { runCatching { RootShell.writeThermalHeadroom(hr) } }.start()
+        bg.execute { runCatching { RootShell.writeThermalHeadroom(hr) } }
     }
 
     override fun onServiceConnected() {
@@ -132,15 +135,31 @@ class AppSwitchService : AccessibilityService() {
         val r = android.graphics.Rect()
         var best: String? = null
         var bestArea = 0L
-        for (w in wins) {
-            if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue
-            w.getBoundsInScreen(r)
-            val area = r.width().toLong() * r.height().toLong()
-            if (area <= bestArea) continue
-            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull() ?: continue
-            if (pkg.isEmpty() || shouldIgnore(pkg)) continue
-            bestArea = area
-            best = pkg
+        try {
+            for (w in wins) {
+                try {
+                    if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    w.getBoundsInScreen(r)
+                    val area = r.width().toLong() * r.height().toLong()
+                    if (area <= bestArea) continue
+                    val root = runCatching { w.root }.getOrNull()
+                    try {
+                        val pkg = root?.packageName?.toString() ?: continue
+                        if (pkg.isEmpty() || shouldIgnore(pkg)) continue
+                        bestArea = area
+                        best = pkg
+                    } finally {
+                        // API 33+ 标记过时, 但仍要归还窗口/节点, 否则无障碍长驻会攒 Binder 引用。
+                        @Suppress("DEPRECATION")
+                        runCatching { root?.recycle() }
+                    }
+                } finally {
+                    @Suppress("DEPRECATION")
+                    runCatching { w.recycle() }
+                }
+            }
+        } catch (_: Throwable) {
+            // 单个窗口 recycle 失败不影响已经选出的包名
         }
         return best
     }
@@ -154,6 +173,7 @@ class AppSwitchService : AccessibilityService() {
         super.onDestroy()
         main.removeCallbacks(heartbeat)
         main.removeCallbacks(trailingEval)
+        bg.shutdown()
     }
 
     companion object {

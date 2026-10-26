@@ -74,21 +74,39 @@ fun ColorOsScreen(onBack: () -> Unit) {
 
     var busy by remember { mutableStateOf(false) }
 
-    // 进页探测: root / 设备识别 / 四项可用性与当前状态, 全部 IO 线程 + 容错。
+    // 进页探测: root / 设备识别 / 四项可用性与当前状态。IO 上只算结果, 回主线程再写状态。
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
+        val snap = withContext(Dispatchers.IO) {
             runCatching {
-                rooted = RootShell.isRooted()
-                colorOs = ColorOsTweaks.isColorOs()
-                oifaceAvail = ColorOsTweaks.oifaceAvailable()
-                if (oifaceAvail) oifaceOn = ColorOsTweaks.isOifaceOn()
-                horaeAvail = ColorOsTweaks.horaeAvailable()
-                if (horaeAvail) horaeOn = ColorOsTweaks.isHoraeOn()
-                gameOptAvail = ColorOsTweaks.gameOptAvailable()
-                if (gameOptAvail) gameOptOn = ColorOsTweaks.isGameOptOn()
-                cpuLimitAvail = ColorOsTweaks.cpuLimitAvailable()
-                if (cpuLimitAvail) cpuLimitOn = ColorOsTweaks.isCpuLimitOn()
-            }
+                val oiface = ColorOsTweaks.oifaceAvailable()
+                val horae = ColorOsTweaks.horaeAvailable()
+                val game = ColorOsTweaks.gameOptAvailable()
+                val cpu = ColorOsTweaks.cpuLimitAvailable()
+                ColorOsProbe(
+                    rooted = RootShell.isRooted(),
+                    colorOs = ColorOsTweaks.isColorOs(),
+                    oifaceAvail = oiface,
+                    oifaceOn = oiface && ColorOsTweaks.isOifaceOn(),
+                    horaeAvail = horae,
+                    horaeOn = horae && ColorOsTweaks.isHoraeOn(),
+                    gameOptAvail = game,
+                    gameOptOn = game && ColorOsTweaks.isGameOptOn(),
+                    cpuLimitAvail = cpu,
+                    cpuLimitOn = cpu && ColorOsTweaks.isCpuLimitOn(),
+                )
+            }.getOrNull()
+        }
+        if (snap != null) {
+            rooted = snap.rooted
+            colorOs = snap.colorOs
+            oifaceAvail = snap.oifaceAvail
+            oifaceOn = snap.oifaceOn
+            horaeAvail = snap.horaeAvail
+            horaeOn = snap.horaeOn
+            gameOptAvail = snap.gameOptAvail
+            gameOptOn = snap.gameOptOn
+            cpuLimitAvail = snap.cpuLimitAvail
+            cpuLimitOn = snap.cpuLimitOn
         }
         loaded = true
     }
@@ -259,3 +277,16 @@ private fun TweakRow(
         Switch(checked = checked, onCheckedChange = onToggle, enabled = enabled)
     }
 }
+
+private data class ColorOsProbe(
+    val rooted: Boolean,
+    val colorOs: Boolean,
+    val oifaceAvail: Boolean,
+    val oifaceOn: Boolean,
+    val horaeAvail: Boolean,
+    val horaeOn: Boolean,
+    val gameOptAvail: Boolean,
+    val gameOptOn: Boolean,
+    val cpuLimitAvail: Boolean,
+    val cpuLimitOn: Boolean,
+)

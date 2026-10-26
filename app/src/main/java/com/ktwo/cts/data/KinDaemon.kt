@@ -4,9 +4,13 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
 import android.os.SharedMemory
+import android.system.Os
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.FileDescriptor
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.PushbackInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -75,27 +79,30 @@ object KinDaemon {
     private fun loop() {
         var backoff = RECONNECT_MIN_MS
         while (true) {
+            var sock: LocalSocket? = null
             var shm: SharedMemory? = null
+            var ancillary: Array<FileDescriptor>? = null
             try {
-                val sock = LocalSocket()
-                sock.connect(LocalSocketAddress(SOCK_NAME, LocalSocketAddress.Namespace.ABSTRACT))
+                val s = LocalSocket()
+                sock = s
+                s.connect(LocalSocketAddress(SOCK_NAME, LocalSocketAddress.Namespace.ABSTRACT))
                 backoff = RECONNECT_MIN_MS
-                val ins = sock.inputStream
                 // 声明支持共享内存(旧守护无视此行, 只会发文本, 自动走文本分支)
-                if (!shmDisabled) runCatching { sock.outputStream.write("K1\n".toByteArray()); sock.outputStream.flush() }
-                // 读第一行(裸读, 不用 BufferedReader —— 缓冲流可能吞掉携带 fd 的那次 recvmsg 的控制消息)
-                val firstLine = readRawLine(ins)
-                val fds = runCatching { sock.ancillaryFileDescriptors }.getOrNull()
-                val fd0 = fds?.firstOrNull()
+                if (!shmDisabled) runCatching { s.outputStream.write("K1\n".toByteArray()); s.outputStream.flush() }
+                // 第一次 read 必须是单次批量读, 并立刻取 ancillary fd。
+                // 逐字节 read 时, 后续 recvmsg 会清掉上一次带来的 SCM_RIGHTS, 共享内存协商会永远失败。
+                val hello = readHandshake(s.inputStream) {
+                    ancillary = runCatching { s.ancillaryFileDescriptors }.getOrNull()
+                }
+                val fd0 = ancillary?.firstOrNull()
 
-                if (!shmDisabled && fd0 != null && firstLine != null && firstLine.startsWith("KIN1 shm=1")) {
+                if (!shmDisabled && fd0 != null && hello.line != null && hello.line.startsWith("KIN1 shm=1")) {
                     // ── ② 共享内存零拷贝分支 ──
                     val buf = try {
-                        // dup 一份 fd 交给 SharedMemory 拥有(原 ancillary fd 仍归 socket, 随 socket 关闭)。
-                        // fromFd 接管该 pfd, 不要再手动 close pfd, 由 shm.close() 统一释放。
+                        // dup 一份交给 SharedMemory; 原 ancillary fd 由调用方关闭(不随 socket 释放)。
                         val pfd = ParcelFileDescriptor.dup(fd0)
-                        val s = SharedMemory.fromFileDescriptor(pfd).also { shm = it }
-                        val b = s.mapReadOnly().order(ByteOrder.LITTLE_ENDIAN)
+                        val mapped = SharedMemory.fromFileDescriptor(pfd).also { shm = it }
+                        val b = mapped.mapReadOnly().order(ByteOrder.LITTLE_ENDIAN)
                         require(b.getInt(0x00) == SHM_MAGIC && b.getInt(0x04) == SHM_VERSION) { "shm header mismatch" }
                         b
                     } catch (t: Throwable) {
@@ -103,25 +110,73 @@ object KinDaemon {
                         shmDisabled = true
                         throw t
                     }
-                    doorbellLoop(ins, buf)
+                    closeAncillary(ancillary)
+                    ancillary = null
+                    doorbellLoop(hello.stream, buf)
                 } else {
                     // ── ① 文本分支(旧守护 / 未启用共享内存 / 无 fd)──
-                    firstLine?.let { parseLine(it)?.let { fr -> frame = fr } }
-                    val br = BufferedReader(InputStreamReader(ins))
+                    closeAncillary(ancillary)
+                    ancillary = null
+                    hello.line?.let { parseLine(it)?.let { fr -> frame = fr } }
+                    val br = BufferedReader(InputStreamReader(hello.stream))
                     while (true) {
                         val line = br.readLine() ?: break
                         parseLine(line)?.let { frame = it }
                     }
                 }
-                runCatching { sock.close() }
             } catch (_: Throwable) {
                 backoff = (backoff * 2).coerceAtMost(RECONNECT_MAX_MS)
             } finally {
+                closeAncillary(ancillary)
+                runCatching { sock?.close() }
                 runCatching { shm?.close() }
             }
             // 不断开/读空时不覆写为 null, 保留上一帧由 fresh() 的 FRESH_MS 兜底过期, 避免 UI 抖动
             try { Thread.sleep(backoff) } catch (_: InterruptedException) { return }
         }
+    }
+
+    /** getAncillaryFileDescriptors 返回的 fd 由调用方关闭, 漏关会在每次重连泄漏一个 fd。 */
+    private fun closeAncillary(fds: Array<FileDescriptor>?) {
+        fds?.forEach { fd -> runCatching { Os.close(fd) } }
+    }
+
+    private class Handshake(val line: String?, val stream: InputStream)
+
+    /**
+     * 读握手行。第一次 [InputStream.read] 之后立刻 [onFirstRead](取 SCM_RIGHTS),
+     * 若这次读越过了换行(门铃字节已进缓冲区), 把剩余字节推回给后续读取。
+     */
+    private fun readHandshake(ins: InputStream, onFirstRead: () -> Unit): Handshake {
+        val buf = ByteArray(4096)
+        val n = ins.read(buf)
+        onFirstRead()
+        if (n <= 0) return Handshake(null, ins)
+        val acc = ByteArrayOutputStream(n.coerceAtLeast(64))
+        acc.write(buf, 0, n)
+        while (indexOfNl(acc) < 0 && acc.size() < 4096) {
+            val b = ins.read()
+            if (b < 0) break
+            acc.write(b)
+        }
+        val raw = acc.toByteArray()
+        val nl = indexOfNl(raw)
+        val lineEnd = if (nl >= 0) nl else raw.size
+        val line = String(raw, 0, lineEnd, Charsets.UTF_8).trimEnd('\r').ifBlank { null }
+        val rest = if (nl >= 0 && nl + 1 < raw.size) raw.copyOfRange(nl + 1, raw.size) else ByteArray(0)
+        return Handshake(line, streamWithPrefix(ins, rest))
+    }
+
+    private fun indexOfNl(raw: ByteArray): Int {
+        for (i in raw.indices) if (raw[i] == '\n'.code.toByte()) return i
+        return -1
+    }
+
+    private fun indexOfNl(acc: ByteArrayOutputStream): Int = indexOfNl(acc.toByteArray())
+
+    private fun streamWithPrefix(base: InputStream, prefix: ByteArray): InputStream {
+        if (prefix.isEmpty()) return base
+        return PushbackInputStream(base, prefix.size).also { it.unread(prefix) }
     }
 
     /** 门铃循环: 每收到 8 字节 LE 序号, 从共享内存对应槽零拷贝读出 payload 并解析。 */
@@ -143,18 +198,6 @@ object KinDaemon {
             dup.get(payload, 0, size)
             if (buf.getLong(slot) != seq) continue          // 读中途被覆盖 → 丢弃, 等下一帧
             parseLine(String(payload, 0, size, Charsets.UTF_8))?.let { frame = it }
-        }
-    }
-
-    /** 从流里读一行(以 '\n' 结束, 不含换行); EOF 且无内容返回 null。裸读, 保证随后能取到 ancillary fd。 */
-    private fun readRawLine(ins: InputStream): String? {
-        val sb = StringBuilder(96)
-        while (true) {
-            val c = ins.read()
-            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
-            if (c == '\n'.code) return sb.toString()
-            if (c != '\r'.code) sb.append(c.toChar())
-            if (sb.length > 4096) return sb.toString()       // 防御: 异常长行
         }
     }
 

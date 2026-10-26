@@ -39,6 +39,8 @@ fun CpuControlScreen(
     val live by vm.live.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
     val soc by vm.soc.collectAsStateWithLifecycle()
+    // 后台填好频点表后自增; 不读它的话选择器会停在第一次的空列表。
+    val sysfsGen by vm.sysfsGen.collectAsStateWithLifecycle()
     var showRestoreDialog by remember { mutableStateOf(false) }
 
     val snackbar = remember { SnackbarHostState() }
@@ -126,6 +128,9 @@ fun CpuControlScreen(
                     }
                 }
             } else {
+                // 读 sysfsGen, 后台频点表写完才会重组; getter 命中缓存时不再碰 sysfs。
+                @Suppress("UNUSED_VARIABLE")
+                val tablesEpoch = sysfsGen
                 prof.clusters.forEach { c ->
                     ClusterCard(
                         cfg = c,
