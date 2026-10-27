@@ -90,7 +90,7 @@ export ANDROID_NDK=/path/to/ndk
 
 ### Private deployment parameters
 
-Endpoints and keys are **not hardcoded** — they default to placeholders and are injected at build time
+License endpoints and API keys are **not hardcoded** — they default to placeholders. The update server defaults to `https://ktwo.top:8443`. Values are injected at build time
 (or put into `~/.gradle/gradle.properties`, which never ships with the repo):
 
 ```bash
@@ -105,7 +105,7 @@ Endpoints and keys are **not hardcoded** — they default to placeholders and ar
 |---|---|---|
 | `ctsLicenseBase` | Licensing / payment server | `https://license.example.com` |
 | `ctsApiKey` | Client API key | `APPVERIFY_REPLACE_ME` |
-| `ctsUpdateBase` | Update server | `https://update.example.com` |
+| `ctsUpdateBase` | Update server | `https://ktwo.top:8443` |
 | `ctsModuleUrl` | Module download URL | this repo's Releases |
 
 If the licensing server is plain HTTP, the build automatically permits cleartext traffic (HTTPS does not).

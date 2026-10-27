@@ -72,7 +72,7 @@ jobs:
           CTS_KEYSTORE_PASSWORD: ${{ secrets.CTS_KEYSTORE_PASSWORD }}
           CTS_KEY_ALIAS: ${{ secrets.CTS_KEY_ALIAS }}
           CTS_KEY_PASSWORD: ${{ secrets.CTS_KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon -PctsCertSha256="${{ secrets.CTS_CERT_SHA256 }}"
+        run: gradle :app:assembleRelease --no-daemon -PctsCertSha256="${{ secrets.CTS_CERT_SHA256 }}" -PctsUpdateBase=https://ktwo.top:8443
 
       # 发布前校验(仅发布路径触发):native .so 必须存在,防止发布无 native 库的包。
       - name: Verify native .so exists before publish
