@@ -1,5 +1,5 @@
-// 智能档(自动模式)设置页:把 daemon 的 Function.AutoMode 旋钮做成开关/滑块,写回 config.json 热重载。
-// 总开关切换全局模式 auto<->balance;其余旋钮改内存副本,点"保存"才落盘。
+// 智能档(自动模式)设置页:把 daemon 的 Function.AutoMode 旋钮做成开关/滑块,写回 settings.json 热重载。
+// 总开关:开智能在 enable 读回成功后写 mode.txt=auto;关智能回到进入前的四档。其余旋钮改内存副本,点"保存"才落盘。
 package com.ktwo.cts.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ktwo.cts.data.Mode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,6 +37,8 @@ fun AutoModeScreen(
     val loading by vm.loading.collectAsStateWithLifecycle()
     val smartEnabled by vm.smartEnabled.collectAsStateWithLifecycle()
     val dirty by vm.dirty.collectAsStateWithLifecycle()
+    val restoreKey by vm.restoreModeKey.collectAsStateWithLifecycle()
+    val restoreName = Mode.entries.firstOrNull { it.key == restoreKey }?.label
 
     var showAdvanced by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -135,8 +138,10 @@ fun AutoModeScreen(
                             Text(
                                 when {
                                     !proUnlocked -> "智能版功能 · 点开关前往解锁"
-                                    smartEnabled -> "已启用 · 全局切到智能档,按温度/电量/负载自动调度"
-                                    else -> "关闭 · 全局回到均衡档"
+                                    smartEnabled && restoreName != null ->
+                                        "已启用 · 关闭后回到$restoreName"
+                                    smartEnabled -> "已启用 · 关闭后回到均衡档（无历史情景）"
+                                    else -> "关闭 · 开启时记下当前情景，关闭后回到该情景；无记录则回到均衡档"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

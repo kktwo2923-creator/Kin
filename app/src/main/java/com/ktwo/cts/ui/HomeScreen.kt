@@ -30,29 +30,22 @@ fun HomeScreen() {
     val scope = rememberCoroutineScope()
 
     val enabled by Prefs.enabledFlow(ctx).collectAsState(initial = true)
-    var globalMode by remember { mutableStateOf("balance") }
     var moduleInstalled by remember { mutableStateOf(true) }
     var isRoot by remember { mutableStateOf(true) }
-    var currentMode by remember { mutableStateOf("") }
+    var modeFile by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val boot = withContext(Dispatchers.IO) {
             val root = RootShell.isRooted()
-            HomeBoot(
-                root = root,
-                module = root && RootShell.moduleInstalled(),
-                global = RootShell.readGlobalMode(),
-                current = RootShell.currentMode(),
-            )
+            Triple(root, root && RootShell.moduleInstalled(), RootShell.readModeFile())
         }
-        isRoot = boot.root
-        moduleInstalled = boot.module
-        globalMode = boot.global
-        currentMode = boot.current
+        isRoot = boot.first
+        moduleInstalled = boot.second
+        modeFile = boot.third
         while (isActive) {
             delay(2500)
-            val m = withContext(Dispatchers.IO) { RootShell.currentMode() }
-            if (m != currentMode) currentMode = m
+            val file = withContext(Dispatchers.IO) { RootShell.readModeFile() }
+            if (file != modeFile) modeFile = file
         }
     }
 
@@ -83,15 +76,15 @@ fun HomeScreen() {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 读不到当前模式时回退显示全局模式
-            val shownMode = Mode.fromKey(currentMode.ifEmpty { globalMode })
+            // 当前模式与全局模式都只认 mode.txt，不读 coreturbo_powermode / perapp `*`。
+            val shown = HomeModeDisplay.fromModeFile(modeFile)
             StatusHeroCard(
                 showMascot = com.ktwo.cts.ui.theme.LocalSnowTheme.current,
                 working = working,
                 icon = if (working) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
                 title = if (working) "接管中" else "未接管",
                 subtitle = if (working)
-                    "当前 ${shownMode.label} · 自动切换"
+                    "当前 ${shown.current} · 自动切换"
                 else if (!isRoot)
                     "未授予 Root · 无法接管"
                 else if (!moduleInstalled)
@@ -139,7 +132,7 @@ fun HomeScreen() {
             InfoCard(
                 title = "调度状态",
                 rows = listOf(
-                    "全局模式" to Mode.fromKey(globalMode).label,
+                    "全局模式" to shown.global,
                     "后台服务" to if (enabled) "运行中" else "已停止",
                     "接管入口" to "/data/powercfg.sh <mode>",
                 )
@@ -199,10 +192,3 @@ private fun ModeButton(
         }
     }
 }
-
-private data class HomeBoot(
-    val root: Boolean,
-    val module: Boolean,
-    val global: String,
-    val current: String,
-)

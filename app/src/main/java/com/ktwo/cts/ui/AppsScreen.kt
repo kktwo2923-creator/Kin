@@ -50,16 +50,12 @@ fun AppsScreen() {
     var query by remember { mutableStateOf(TextFieldValue("")) }
     var showSystem by remember { mutableStateOf(false) }
     val profiles = remember { mutableStateMapOf<String, String>() }
-    var globalMode by remember { mutableStateOf("balance") }
     val blacklist by PrefsExt.blacklistFlow(ctx).collectAsState(initial = emptySet())
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            RootShell.readGlobalMode() to RootShell.readPerApp()
-        }
-        globalMode = loaded.first
+        val loaded = withContext(Dispatchers.IO) { RootShell.readPerApp() }
         profiles.clear()
-        profiles.putAll(loaded.second)
+        profiles.putAll(loaded)
     }
 
     LaunchedEffect(Unit) {
@@ -146,8 +142,10 @@ fun AppsScreen() {
                         blacklisted = app.pkg in blacklist,
                         onChangeMode = { newKey ->
                             scope.launch {
+                                // 只改这一包的画像行。`*` 在写入时按文件里的四档保留，不写 mode.txt，也不写 `* auto`。
                                 withContext(Dispatchers.IO) {
-                                    RootShell.setPerApp(app.pkg, newKey, globalMode)
+                                    val star = RootShell.readGlobalMode()
+                                    RootShell.setPerApp(app.pkg, newKey, star)
                                 }
                                 if (newKey == "follow") profiles.remove(app.pkg)
                                 else profiles[app.pkg] = newKey
