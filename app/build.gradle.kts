@@ -21,17 +21,18 @@ fun secret(name: String): String? =
 val releaseKeystore: String? = secret("CTS_KEYSTORE")
 val hasReleaseKeystore: Boolean = !releaseKeystore.isNullOrBlank() && file(releaseKeystore).exists()
 
-// ---- 私有部署地址/密钥(公开仓库不硬编码) ----
-// 通过 -P 参数或 ~/.gradle/gradle.properties 注入, 源码里只有占位符:
+// ---- 私有部署地址/密钥 ----
+// 密钥与授权地址仍是占位符,不在公开仓库硬编码。更新服务器默认指向发布环境。
+// 均可通过 -P 参数或 ~/.gradle/gradle.properties 覆盖:
 //   ctsLicenseBase  授权/支付服务器      (默认 https://license.example.com)
 //   ctsApiKey       客户端 API 密钥      (默认 APPVERIFY_REPLACE_ME)
-//   ctsUpdateBase   更新服务器           (默认 https://update.example.com)
+//   ctsUpdateBase   更新服务器           (默认 https://ktwo.top:8443)
 //   ctsModuleUrl    内核模块下载地址     (默认指向 GitHub Releases)
 fun cfg(name: String, default: String): String =
     (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() } ?: default
 val ctsLicenseBase: String = cfg("ctsLicenseBase", "https://license.example.com")
 val ctsApiKey: String = cfg("ctsApiKey", "APPVERIFY_REPLACE_ME")
-val ctsUpdateBase: String = cfg("ctsUpdateBase", "https://update.example.com")
+val ctsUpdateBase: String = cfg("ctsUpdateBase", "https://ktwo.top:8443")
 val ctsModuleUrl: String = cfg("ctsModuleUrl", "https://github.com/kktwo2923-creator/Kin/releases")
 
 android {

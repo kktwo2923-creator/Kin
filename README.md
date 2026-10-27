@@ -90,7 +90,7 @@ export ANDROID_NDK=/path/to/ndk
 
 ### 私有部署参数
 
-授权服务器、更新服务器、模块下载地址等**不硬编码在源码里**,默认是占位符。自建部署时通过
+授权服务器与 API 密钥**不硬编码在源码里**,默认是占位符。更新服务器默认是 `https://ktwo.top:8443`。自建部署时通过
 构建参数注入(也可写进 `~/.gradle/gradle.properties`,不随仓库分发):
 
 ```bash
@@ -105,7 +105,7 @@ export ANDROID_NDK=/path/to/ndk
 |---|---|---|
 | `ctsLicenseBase` | 授权/支付服务器 | `https://license.example.com` |
 | `ctsApiKey` | 客户端 API 密钥 | `APPVERIFY_REPLACE_ME` |
-| `ctsUpdateBase` | 更新服务器 | `https://update.example.com` |
+| `ctsUpdateBase` | 更新服务器 | `https://ktwo.top:8443` |
 | `ctsModuleUrl` | 内核模块下载地址 | 本仓库 Releases |
 
 授权服务器若为 HTTP 明文,构建会自动放行 cleartext(HTTPS 则不放行)。
