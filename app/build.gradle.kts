@@ -21,18 +21,22 @@ fun secret(name: String): String? =
 val releaseKeystore: String? = secret("CTS_KEYSTORE")
 val hasReleaseKeystore: Boolean = !releaseKeystore.isNullOrBlank() && file(releaseKeystore).exists()
 
-// ---- 私有部署地址/密钥 ----
-// 密钥与授权地址仍是占位符,不在公开仓库硬编码。更新服务器默认指向发布环境。
-// 均可通过 -P 参数或 ~/.gradle/gradle.properties 覆盖:
-//   ctsLicenseBase  授权/支付服务器      (默认 https://license.example.com)
+// ---- 私有部署地址/密钥(公开仓库不硬编码) ----
+// 通过 -P 参数或 ~/.gradle/gradle.properties 注入, 源码里只有占位符:
+//   ctsLicenseBase  授权/支付服务器      (默认 https://ktwo.top:8443)
 //   ctsApiKey       客户端 API 密钥      (默认 APPVERIFY_REPLACE_ME)
 //   ctsUpdateBase   更新服务器           (默认 https://ktwo.top:8443)
 //   ctsModuleUrl    内核模块下载地址     (默认指向 GitHub Releases)
 fun cfg(name: String, default: String): String =
     (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() } ?: default
-val ctsLicenseBase: String = cfg("ctsLicenseBase", "https://license.example.com")
+val ctsLicenseBase: String = cfg("ctsLicenseBase", "https://ktwo.top:8443")
 val ctsApiKey: String = cfg("ctsApiKey", "APPVERIFY_REPLACE_ME")
 val ctsUpdateBase: String = cfg("ctsUpdateBase", "https://ktwo.top:8443")
+// 更新清单验签公钥(SPKI DER hex, build_pack.py 用对应私钥 kin-v2.key 签名)。
+val ctsUpdatePubKey: String = cfg(
+    "ctsUpdatePubKey",
+    "3059301306072a8648ce3d020106082a8648ce3d030107034200047a8031ef5374c3388f4537b7f2710b20caae190bba438d19090b1e55223cda700ecd97084f96d0619b4f1113065f08447608c7911bf665041f734d23b2f30693",
+)
 val ctsModuleUrl: String = cfg("ctsModuleUrl", "https://github.com/kktwo2923-creator/Kin/releases")
 
 android {
@@ -47,9 +51,9 @@ android {
         // iOS26 液态玻璃依赖 AGSL RuntimeShader(Android 13+), 不再适配低版本
         minSdk = 33
         targetSdk = 35
-        versionCode = 20201
+        versionCode = 20205
         // Keep the public version fixed until the user requests a version change.
-        versionName = "2.2.1"
+        versionName = "2.2.5"
         vectorDrawables { useSupportLibrary = true }
 
         // P2-15: 只构建 arm64-v8a,收口 ABI 减小包体(目标设备均为 64 位 ARM)
@@ -58,6 +62,10 @@ android {
         // 防破解:编译期固定签名指纹 + native 层开关,供 Integrity.kt 读取
         buildConfigField("String", "SIGNING_CERT_SHA256", "\"$ctsCertSha256\"")
         buildConfigField("boolean", "NATIVE_GUARD", ctsNative.toString())
+
+        // 通篇检测 #5: 更新清单验签公钥(kin-v2 EC P-256, 公钥可公开)。
+        // 与 build_pack.py 生成的 {data,sig} 清单配套; 空则跳过验签(记日志)。
+        buildConfigField("String", "UPDATE_PUBKEY", "\"$ctsUpdatePubKey\"")
 
         // ---- 单一版本(已合并原 公益版/捐赠版 两个 flavor)----
         // App 打开即用、不做整机卡密/联网/激活校验(NO_LICENSE=true);

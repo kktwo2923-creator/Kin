@@ -63,13 +63,24 @@ class ModeFileTest {
     }
 
     @Test
-    fun unreadableReadbackIsMismatch() {
+    fun unreadableReadbackIsReadFailedNotMismatch() {
+        // 读不到(命令失败/会话瞬断)与"读到的值不对"是两回事: mv 已经成功, 不能算切档失败。
         val blind = object : ModeFile.Io {
             override fun writeTemp(contents: String) = true
             override fun commit() = true
             override fun read(): String? = null
         }
-        assertEquals(ModeFile.Result.ReadbackMismatch("fast", ""), ModeFile.setMode("fast", blind))
+        assertEquals(ModeFile.Result.ReadFailed("readback"), ModeFile.setMode("fast", blind))
+    }
+
+    @Test
+    fun readableButDifferentIsMismatch() {
+        val io = Mem()
+        io.readOverride = "balance\n"
+        assertEquals(
+            ModeFile.Result.ReadbackMismatch("fast", "balance"),
+            ModeFile.setMode("fast", io),
+        )
     }
 
     @Test

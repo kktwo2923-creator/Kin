@@ -100,7 +100,9 @@ private fun ThreadList(appName: String, threads: List<ThreadLoad>, modifier: Mod
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        items(count = threads.size, key = { threads[it].tid }) { i ->
+        // key 用 "tid#下标": 采样合并时同一 tid 可能重复出现, 单用 tid 会让 LazyColumn
+        // 抛 "Key was already used" 崩掉整页。
+        items(count = threads.size, key = { "${threads[it].tid}#$it" }) { i ->
             ThreadCard(threads[i])
         }
         item { Spacer(Modifier.height(24.dp)) }

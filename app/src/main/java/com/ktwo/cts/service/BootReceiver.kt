@@ -9,6 +9,20 @@ import kotlinx.coroutines.*
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        // 本接收器在清单里 exported=true(否则部分 ROM 投递不到开机广播)。显式 Intent 不受
+        // intent-filter 约束: 任意第三方应用都能直接 StartService 一个自定义 action 打到本组件,
+        // 从而触发下面的 root 配置回写 / 前台服务拉起。这里按 action 白名单拦掉非开机广播。
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_LOCKED_BOOT_COMPLETED -> Unit
+            // QUICKBOOT_POWERON 是厂商自定义广播, 不是系统 protected-broadcast: 任何 App 都能
+            // 显式 setComponent 打进来。只在 OPPO 系机型上接受(本模块的适配范围), 其它厂商忽略。
+            "android.intent.action.QUICKBOOT_POWERON" -> {
+                val m = android.os.Build.MANUFACTURER.lowercase()
+                if (m != "oneplus" && m != "oppo" && m != "realme") return
+            }
+            else -> return
+        }
         val pending = goAsync()
         // goAsync 协程只做即时动作, 受 10s 限制; 耗时的延迟补偿/重试交独立 daemon 线程, 避免阻塞超时。
         CoroutineScope(Dispatchers.IO).launch {
@@ -37,6 +51,8 @@ class BootReceiver : BroadcastReceiver() {
         }
         // 延迟补偿线程: 把"等待系统就绪后再重写"类耗时操作从 goAsync 协程拆出,
         // 避免 goAsync 的 10s 限制; daemon 线程不阻塞主流程。
+        // 注意两段是【串行】的: 恢复配置先睡 5s, 刷新率再睡 9s —— 刷新率实际在 t≈14s 才写,
+        // 不是注释早期写的 9s。要更早写就把刷新率那段提到前面, 但会和 restoreFromBackup 抢 su 会话。
         Thread {
             // 覆盖"模块拷贝略晚于 BOOT_COMPLETED"的竞态: 延迟 5s 再写一次配置 + 设置
             runCatching {

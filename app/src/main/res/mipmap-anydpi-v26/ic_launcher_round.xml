@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  荣耀 MagicOS / 华为 EMUI 兼容图标（2026-11-05 二次加固）
+  1) 前景、背景全部改为 PNG 位图（不用 vector，也不用 @color 引用）：
+     MagicOS 桌面解析 <background android:drawable="@color/..."> 时偶发失败，
+     失败后会把整张 108dp 画布直接画成方块 —— 这正是"方形图标"的成因。
+  2) 不声明 <monochrome>：部分 OEM 解析单色层异常时会回退到整块画布。
+  3) 传统 PNG（mipmap-*dpi/ic_launcher.png）已预切成圆角方形，四角透明，
+     即使某些桌面完全不套蒙版，也不会出现方形白块。
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
-    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+    <background android:drawable="@mipmap/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
 </adaptive-icon>

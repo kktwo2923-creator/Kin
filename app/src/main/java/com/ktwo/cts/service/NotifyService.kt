@@ -32,10 +32,26 @@ import kotlinx.coroutines.*
 class NotifyService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var battery = -1
-    private var modeKey = ""
-    private var isProfile = false   // 当前前台是否被应用画像接管(true=只读, false=可调基础模式)
+    // 这三个字段跨线程读写: 电池广播在 main, 4s 轮询协程在 Default/buildNotification 在 main。
+    // 不加 @Volatile 时 main 可能长期看到旧的 modeKey/isProfile → 通知显示错模式/该切不切。
+    @Volatile private var battery = -1
+    @Volatile private var modeKey = ""
+    @Volatile private var isProfile = false   // 当前前台是否被应用画像接管(true=只读, false=可调基础模式)
     private var overlay: View? = null
+
+    // 息屏后前台不会变、通知只在电量变化时才有意义: 停掉 4s 轮询(每轮 2~3 条 su 命令),
+    // 改为只随 ACTION_BATTERY_CHANGED 更新。亮屏恢复 4s。
+    @Volatile private var screenOn = true
+
+    private val screenRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            screenOn = i?.action == Intent.ACTION_SCREEN_ON
+            if (screenOn) {
+                // 亮屏立即刷一次当前模式, 不用等下一轮
+                scope.launch { refreshActive() }
+            }
+        }
+    }
 
     private val batteryRx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
@@ -54,30 +70,42 @@ class NotifyService : Service() {
         super.onCreate()
         startForeground(NOTIF_ID, buildNotification())
         registerReceiver(batteryRx, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val sf = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(screenRx, sf)
         scope.launch {
             while (isActive) {
                 // 循环体加 try/catch: CancellationException 必须重抛以保留协程取消语义,
                 // 其他异常静默处理, 防止单个异常终止整个轮询循环。
                 try {
-                    val active = withContext(Dispatchers.IO) {
-                        // 优先用无障碍服务进程内的前台(零 root); 未启用则 root 兜底探测
-                        val fg = AppSwitchService.foreground.ifEmpty {
-                            ForegroundDetector(this@NotifyService).currentForegroundPackage().orEmpty()
-                        }
-                        RootShell.resolveActiveMode(fg)
-                    }
-                    // mode.txt 读不到时保留上次展示，不用 perapp / coreturbo 顶上。
-                    if (active != null && (active.key != modeKey || active.isProfile != isProfile)) {
-                        modeKey = active.key; isProfile = active.isProfile; updateNotification()
-                    }
+                    // 息屏: 不跑 resolveActiveMode(每轮 2~3 条 su), 只每 60s 醒来检查一次屏幕状态。
+                    // 通知内容在息屏期间由 batteryRx 驱动(电量变化才重建)。
+                    if (!screenOn) { delay(60000); continue }
+                    refreshActive()
                     delay(4000)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     // 异常时也要让出, 否则 root 失败会把这条协程打成忙等。
-                    delay(4000)
+                    delay(if (screenOn) 4000 else 60000)
                 }
             }
+        }
+    }
+
+    /** 读一次当前生效档并刷新通知(亮屏 4s / 亮屏事件触发)。 */
+    private suspend fun refreshActive() {
+        val active = withContext(Dispatchers.IO) {
+            // 优先用无障碍服务进程内的前台(零 root); 未启用则 root 兜底探测
+            val fg = AppSwitchService.foreground.ifEmpty {
+                ForegroundDetector(this@NotifyService).currentForegroundPackage().orEmpty()
+            }
+            RootShell.resolveActiveMode(fg)
+        }
+        if (active.key != modeKey || active.isProfile != isProfile) {
+            modeKey = active.key; isProfile = active.isProfile; updateNotification()
         }
     }
 
@@ -89,6 +117,7 @@ class NotifyService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         runCatching { unregisterReceiver(batteryRx) }
+        runCatching { unregisterReceiver(screenRx) }
         // 直接同步 removeView: scope.cancel 是异步的, 进程退出前悬浮窗可能来不及移除,
         // 不要只依赖协程取消。用 runCatching 包裹防视图未附加等异常。
         val v = overlay

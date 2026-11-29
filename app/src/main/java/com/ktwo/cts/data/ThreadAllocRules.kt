@@ -109,10 +109,21 @@ object ThreadAllocRules {
     fun parse(text: String): LinkedHashMap<String, List<TaRule>> {
         val grouped = LinkedHashMap<String, MutableList<TaRule>>()
         text.lineSequence().forEach { raw ->
-            val line = raw.trim()
+            var line = raw.trim()
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("USER_")) return@forEach
-            // 规则行内不允许出现多余 '='(AppOpt 约定), 用最后一个 '=' 切分最稳妥
-            val eq = line.lastIndexOf('=')
+            // 行内注释要剥掉再切分: AppOpt 导出常见 `pkg{thread}=0-3  # 游戏渲染`,
+            // 不剥时右侧变成 "0-3  # 游戏渲染" → parseCpuList 解析失败 → 整条规则静默丢弃。
+            // 与 ThreadPrioRules.parse 保持同一套行为。
+            // 只有 '#' 前面是空白才当行内注释: `pkg{Thread#1}=0-3` 里 '#' 属于线程名,
+            // 无条件切会把这类规则截断成非法行而整条丢弃。
+            val hash = line.indexOf('#')
+            if (hash >= 0 && (hash == 0 || line[hash - 1].isWhitespace()))
+                line = line.substring(0, hash).trim()
+            if (line.isEmpty()) return@forEach
+            // 左侧可能是 `pkg{thread}`: 线程名里带 '=' 时(如 "UnityMain=Render")用 lastIndexOf
+            // 会把左半截断。有 '}' 就从 '}' 之后找第一个 '=', 没有才退回最后一个。
+            val braceEnd = line.lastIndexOf('}')
+            val eq = if (braceEnd >= 0) line.indexOf('=', braceEnd + 1) else line.lastIndexOf('=')
             if (eq <= 0 || eq == line.length - 1) return@forEach
             val left = line.substring(0, eq).trim()
             val cpus = line.substring(eq + 1).trim()
@@ -676,9 +687,22 @@ object ThreadAllocRuleStore {
         return parsed
     }
 
+
+    // 本地规则文件同目录 tmp + rename: 直接 writeText 覆盖时若进程被杀, 会留下半截规则,
+    // 下次启动解析失败 → 整份规则丢失(而缓存里还显示有)。
+    private fun writeAtomic(target: java.io.File, text: String) {
+        val tmp = java.io.File(target.absolutePath + ".tmp")
+        runCatching {
+            tmp.writeText(text)
+            if (tmp.renameTo(target)) return
+        }
+        runCatching { target.writeText(text) }   // rename 失败(个别目录)退回直写
+        runCatching { tmp.delete() }
+    }
+
     private fun persistLocked(ctx: Context, map: Map<String, List<TaRule>>) {
         val text = ThreadAllocRules.serialize(map)
-        runCatching { file(ctx).writeText(text) }
+        runCatching { writeAtomic(file(ctx), text) }
         cache.value = LinkedHashMap(map)
         // 规则一改就下发守护: 守护读 thread_alloc_rules.conf(mtime 变即热重载)后按新规则绑核。
         // 无 root 时静默失败, 不影响 App 内规则的保存与展示。

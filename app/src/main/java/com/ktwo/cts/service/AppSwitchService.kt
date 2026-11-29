@@ -27,7 +27,7 @@ class AppSwitchService : AccessibilityService() {
     }
     private var lastPkg: String = ""
 
-    // 息屏判定: 息屏时前台不会变, 且 daemon 息屏本就不读前台 —— 此时重推 topapp.txt 只会每 10s 白白
+    // 息屏判定: 息屏时前台不会变, 且 daemon 息屏本就不读前台 —— 此时重推 topapp.txt 只会每 2s 白白
     // 唤醒 daemon(用户反馈"息屏还一直检测前台")。故息屏不写, 亮屏后心跳/事件自然恢复推送。
     private val power by lazy { getSystemService(Context.POWER_SERVICE) as android.os.PowerManager }
     private fun isInteractive(): Boolean = runCatching { power.isInteractive }.getOrDefault(true)
@@ -50,7 +50,7 @@ class AppSwitchService : AccessibilityService() {
 
     // 心跳:前台长时间不变时无障碍不再回调,定时重推让 daemon 端推送值保持新鲜(否则 daemon 回退 dumpsys)。
     // 重推前【重新枚举窗口】而不是盲推 lastPkg: 若切换瞬间的事件被漏掉(节流/系统丢事件),
-    // lastPkg 是旧应用, 盲推会让 daemon 永远以为"推送新鲜且没换应用" —— 心跳自检后最多 10s 自愈。
+    // lastPkg 是旧应用, 盲推会让 daemon 永远以为"推送新鲜且没换应用" —— 心跳自检后最多 2s 自愈。
     private val heartbeat = object : Runnable {
         override fun run() {
             // 息屏跳过重推(只保留轻量 Handler 计时, 不做 root 写 / 不唤醒 daemon); 亮屏后下一拍自然恢复。
@@ -177,7 +177,7 @@ class AppSwitchService : AccessibilityService() {
     }
 
     companion object {
-        private const val HEARTBEAT_MS = 10_000L
+        private const val HEARTBEAT_MS = 2_000L
 
         /** 最近一次焦点包名(无障碍在进程内即时可得, 供通知服务零 root 读取); 服务未启用时为空。 */
         @Volatile var foreground: String = ""

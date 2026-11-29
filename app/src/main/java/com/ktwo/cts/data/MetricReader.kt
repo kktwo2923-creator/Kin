@@ -296,7 +296,8 @@ object MetricReader {
 
     private fun readGpuLoad(): Int {
         // Scene 式快路径: 守护经 socket 推来的 GPU 占用优先(3s 内), 无守护则回退直读 sysfs。
-        KinDaemon.fresh()?.int("gpuload")?.let { return it.coerceIn(0, 100) }
+        // -1 等负数是「未知」哨兵 —— 不能 coerce 成 0, 否则会把未知显示成真实读数 0%。
+        KinDaemon.fresh()?.int("gpuload")?.takeIf { it >= 0 }?.let { return it.coerceIn(0, 100) }
         for (p in GPU_BUSY_PATHS) {
             val raw = readOrRoot(p) ?: continue
             // "45 %" 或 "45"

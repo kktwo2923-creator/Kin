@@ -626,10 +626,13 @@ private fun AppPickerSheet(
         }
     }
 
-    val filtered = remember(apps, query.text) {
+    // draft 参与筛选(已勾选的系统应用要留在列表里), 所以也必须进 remember 的 key,
+    // 否则勾/取消系统应用后列表不会重建, 出现"勾了看不见 / 取消勾选却还在"的陈旧列表。
+    val draftPkgs = draft.value
+    val filtered = remember(apps, query.text, draftPkgs) {
         apps.filter {
             // 默认只列用户应用; 已勾选的(哪怕是系统应用)始终保留在列表里
-            (!it.isSystem || it.pkg in draft.value) &&
+            (!it.isSystem || it.pkg in draftPkgs) &&
                 (query.text.isEmpty() ||
                     it.label.contains(query.text, ignoreCase = true) ||
                     it.pkg.contains(query.text, ignoreCase = true))

@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,7 +48,9 @@ fun RecordsScreen() {
     var reloadKey by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(cellCount, reloadKey) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
         while (isActive) {
             // 整段读取/聚合包在 runCatching 内: 任何 sysfs/解析异常都退回上次数据,
             // 不让协程未捕获异常把「记录」页直接崩掉。
@@ -67,6 +70,7 @@ fun RecordsScreen() {
                 }.getOrDefault(data)
             }
             delay(6000)
+        }
         }
     }
 

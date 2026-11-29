@@ -22,6 +22,7 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="${cleartextTraffic}"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.OnePlusVPro"
@@ -87,6 +88,18 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="FPS recording session: samples framerate/frametime/power of the foreground app once per second" />
+        </service>
+
+        <!-- 线程规则守护(线程分配 M5 执行层): 前台应用命中规则时周期绑核。
+             缺这条声明时 ThreadRuleService.start() 会静默失败(服务未注册 → 系统不启动),
+             线程规则页点"启用"看起来成功但规则永不生效。 -->
+        <service
+            android:name=".service.ThreadRuleService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Thread rule daemon: periodically applies per-app thread affinity rules to the foreground app" />
         </service>
 
         <!-- 无障碍服务:把前台包名推给 daemon(dumpsys 轮询的加速器,可选启用) -->

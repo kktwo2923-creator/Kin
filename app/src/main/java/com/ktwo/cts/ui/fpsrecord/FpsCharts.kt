@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -18,6 +19,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ktwo.cts.ui.finiteOrPrevious
 import com.ktwo.cts.ui.theme.MonoNumber
 import kotlin.math.roundToInt
 
@@ -35,6 +37,8 @@ fun LineChart(
 ) {
     val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f)
     val axisColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    // NaN / Infinity 不能进 Path 与坐标轴刻度: 先换成前一个有效值, 全无效则只画网格。
+    val data = remember(values) { finiteOrPrevious(values) }
     Canvas(modifier) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         // 横向网格(4 条等分线)
@@ -43,11 +47,11 @@ fun LineChart(
             val y = size.height * i / rows
             drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
         }
-        if (values.size < 2) return@Canvas
+        if (data.size < 2) return@Canvas
 
         var dataLo = Float.MAX_VALUE
         var dataHi = -Float.MAX_VALUE
-        for (v in values) {
+        for (v in data) {
             if (v < dataLo) dataLo = v
             if (v > dataHi) dataHi = v
         }
@@ -56,9 +60,9 @@ fun LineChart(
         val hi = maxY ?: (dataHi + pad)
         val span = (hi - lo).coerceAtLeast(1e-3f)
 
-        val stepX = size.width / (values.size - 1)
+        val stepX = size.width / (data.size - 1)
         val line = Path()
-        values.forEachIndexed { i, v ->
+        data.forEachIndexed { i, v ->
             val x = i * stepX
             val y = size.height - ((v - lo) / span).coerceIn(0f, 1f) * size.height
             if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)

@@ -55,14 +55,17 @@ gradle :app:assembleRelease \
 ```
 
 ## 授权后端地址与密钥(不硬编码)
-授权服务器地址与客户端 API 密钥不再写在源码里,默认是占位符,通过构建参数注入:
+授权服务器地址与客户端 API 密钥不再写在源码里。Gradle 默认授权/更新基址均为
+`https://ktwo.top:8443`(与 `app/build.gradle.kts` 一致);构建时可用 `-PctsLicenseBase=` /
+`-PctsUpdateBase=` / `-PctsApiKey=` 等 `-P` 属性覆盖:
 
 ```bash
--PctsLicenseBase=https://your-license-server -PctsApiKey=APPVERIFY_你的密钥
+-PctsLicenseBase=https://ktwo.top:8443 -PctsApiKey=APPVERIFY_你的密钥
 ```
 
-未注入时(公开源码直接构建)授权相关请求会指向 `license.example.com` 而失败 —— **防重签名/授权链路
-本身仍完整编译**,只是没有可用的后端。完整参数表见 [README 编译章节](README.md#编译)。
+未覆盖时(公开源码直接构建)授权相关请求指向默认 `https://ktwo.top:8443`;若需自建后端,
+传入 `-PctsLicenseBase=` 覆盖即可。**防重签名/授权链路本身仍完整编译**;`ctsApiKey` 未注入
+有效值时 Pro 授权不可用。完整参数表见 [README 编译章节](README.md#编译)。
 
 ## 做不到的事
 - 阻止有 root + 逆向能力的人为自己改出能跑的版本(可让其降级/被识别,无法根除)。

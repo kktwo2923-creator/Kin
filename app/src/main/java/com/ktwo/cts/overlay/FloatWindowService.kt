@@ -44,6 +44,9 @@ class FloatWindowService : Service() {
     @Volatile private var activeTypes: Set<OverlayType> = emptySet()
     @Volatile private var textSp = 12f
     private var cellCount = 1
+    // 本服务专属的 SurfaceFlinger 翻页差分状态。MetricReader 的 defaultFlipState 由
+    // MonitorOverlayService 的另一条 ~1s 循环共用, 两循环相位接近会算成 dt<0.2 → 帧率 -1(窗里闪 "--")。
+    private val fpsFlipState = MetricReader.FpsFlipState()
     // Prefs(簇数等)载入完成门闩: 未就绪时 show 请求排队等待
     private val prefsReady = CompletableDeferred<Unit>()
 
@@ -84,7 +87,8 @@ class FloatWindowService : Service() {
         scope.cancel()
         windows.values.forEach { runCatching { it.dlg.dismiss() } }
         windows.clear()
-        Thread { runCatching { PerfIpcSampler.stop() } }.start()
+        // daemon: 进程退出时不该被这条收尾线程拖住(onDestroy 之后没有任何东西 join 它)。
+        Thread { runCatching { PerfIpcSampler.stop() } }.apply { isDaemon = true }.start()
     }
 
     private fun px(v: Int) = (v * dp).toInt()
@@ -308,7 +312,7 @@ class FloatWindowService : Service() {
     private fun refreshForeground(tick: Long) {
         runCatching {
             var p = AppSwitchService.foreground
-            if ((p.isEmpty() || p == packageName) && tick % 5 == 0L) {
+            if (p.isEmpty() || p == packageName) {
                 val d = fgDetector ?: ForegroundDetector(this).also { fgDetector = it }
                 p = runCatching { d.currentForegroundPackage() }.getOrNull().orEmpty()
             }
@@ -334,7 +338,7 @@ class FloatWindowService : Service() {
                 if (tick % 30L == 0L) {
                     cellCount = runCatching { Prefs.cellCount(this@FloatWindowService) }.getOrDefault(cellCount)
                 }
-                val snap = runCatching { MetricReader.snapshot(cellCount) }.getOrNull()
+                val snap = runCatching { MetricReader.snapshot(cellCount, fpsFlipState) }.getOrNull()
                 val batt = runCatching { SysfsReader.batteryTempC() }.getOrDefault(-999.0)
                 val needProc = tick % 2 == 0L &&
                     activeTypes.any { it == OverlayType.PROCESS || it == OverlayType.THREAD }

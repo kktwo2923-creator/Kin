@@ -58,6 +58,9 @@ class FpsRecordService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                // 同时作废"等待旧循环 join 后重启"的挂起请求: 否则用户停止的那 1 秒内若正有一次
+                // beginRecording 在等 join, join 完成后会把录制重新拉起来(停了又自己开始)。
+                startEpoch.incrementAndGet()
                 if (loopJob?.isActive == true) {
                     stopReasonReq.set("手动停止")   // 采样循环 1s 内感知并收尾保存
                 } else {
@@ -172,7 +175,7 @@ class FpsRecordService : Service() {
             // ③ 收尾: 太短(<3s)不落盘, 避免误触产生垃圾记录
             val endMs = System.currentTimeMillis()
             val session = if (points.size >= 3) FpsSampler.buildSession(
-                id = "%d_%04x".format(startMs, Random.nextInt(0x10000)),
+                id = String.format(java.util.Locale.US, "%d_%04x", startMs, Random.nextInt(0x10000)),
                 pkg = locked, appName = appName,
                 startMs = startMs, endMs = endMs,
                 stopReason = reason ?: "手动停止",

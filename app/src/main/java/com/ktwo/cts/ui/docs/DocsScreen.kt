@@ -285,6 +285,9 @@ fun DocsScreen(onBack: () -> Unit) {
     var showToc by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
 
+    // rememberSaveable 恢复的页码可能超出当前章数(升级后章节被删减), 先夹回合法区间。
+    LaunchedEffect(Unit) { page = page.coerceIn(0, CHAPTERS.lastIndex) }
+
     // 翻页后正文回到顶部
     LaunchedEffect(page) { scroll.scrollTo(0) }
 
@@ -317,7 +320,7 @@ fun DocsScreen(onBack: () -> Unit) {
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
     ) { inner ->
-        val chapter = CHAPTERS[page]
+        val chapter = CHAPTERS.getOrNull(page) ?: CHAPTERS.first()
         Column(
             Modifier
                 .fillMaxSize()

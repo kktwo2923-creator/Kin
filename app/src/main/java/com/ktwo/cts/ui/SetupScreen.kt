@@ -107,6 +107,10 @@ fun SetupScreen(onDone: () -> Unit) {
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
+    // 首帧也要主动检测一次: 本页通常在 App 已 RESUMED 之后才被组合(等 DataStore 的 setup_done),
+    // 那时 LifecycleEventObserver 收不到已经过去的 ON_RESUME, 三项会永远停在「检测中」、
+    // 「完成」按钮永远灰着。refresh() 内部有 checking 互斥, 与上面的复检不会重复跑。
+    LaunchedEffect(Unit) { refresh() }
 
     Scaffold { inner ->
         Column(

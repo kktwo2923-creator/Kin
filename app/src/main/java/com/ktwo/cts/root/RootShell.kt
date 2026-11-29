@@ -63,6 +63,7 @@ object RootShell {
      * 把全局情景模式写入 mode.txt。只接受 [com.ktwo.cts.data.ModeFile.ALLOWED]。
      * 顺序：写 mode.txt.tmp → mv 原子替换 → 读回必须等于 v。
      */
+    @Synchronized   // 两个入口(通知栏/自动调度)同时切档会争用同一个 tmp 文件
     fun setMode(v: String): com.ktwo.cts.data.ModeFile.Result =
         com.ktwo.cts.data.ModeFile.setMode(v, object : com.ktwo.cts.data.ModeFile.Io {
             override fun writeTemp(contents: String): Boolean = writeTextAtomic(MODE_TMP, contents)
@@ -84,10 +85,14 @@ object RootShell {
         // 脚本先跑。OPGCE 的 powercfg 可能改写或忽略 mode.txt，最后以 setMode 的读回为准。
         val scriptOk = runPowercfgBestEffort(mode)
         val fileResult = if (com.ktwo.cts.data.ModeFile.isAllowed(mode)) setMode(mode) else null
-        if (fileResult != null && fileResult !is com.ktwo.cts.data.ModeFile.Result.Ok) {
+        // ReadFailed = mv 已成功、只是读回命令失败(常见于 su 会话瞬断)。文件确实换了,
+        // 不能当成"切档失败"让 UI 回滚开关 —— 否则界面与守护会长期不一致。
+        val committed = fileResult is com.ktwo.cts.data.ModeFile.Result.Ok ||
+            fileResult is com.ktwo.cts.data.ModeFile.Result.ReadFailed
+        if (fileResult != null && !committed) {
             android.util.Log.w(TAG, "setMode($mode) failed: $fileResult")
         }
-        return if (fileResult != null) fileResult is com.ktwo.cts.data.ModeFile.Result.Ok else scriptOk
+        return if (fileResult != null) committed else scriptOk
     }
 
     /**
@@ -109,11 +114,16 @@ object RootShell {
     }
 
     /**
-     * 旧脚本旁路文件。首页 / 通知 / 快捷切换不要用它当「当前模式」或「全局模式」，
-     * 那些展示走 [readModeFile]。
+     * 当前生效档: 以 mode.txt 为准(Kin 守护的唯一真相, 也是它以 inotify 消费的文件)。
+     * 旧实现只读 /data/coreturbo_powermode(OPGCE 的接口, Kin 场景下通常不存在) →
+     * 首页「当前模式」恒为空, 只能回落 perapp 的 "*" 行; 一旦实际档位与 "*" 不同
+     * (手改 mode.txt / 自动调度切档), 首页显示的就是错的。
+     * 保留 coreturbo 读取作为 mode.txt 完全不可读时的兜底(兼容仍是 OPGCE 接管的环境)。
      */
-    fun currentMode(): String =
-        shOut("cat /data/coreturbo_powermode 2>/dev/null").firstOrNull()?.trim().orEmpty()
+    fun currentMode(): String {
+        readModeFile()?.takeIf { it.isNotBlank() }?.let { return it }
+        return shOut("cat /data/coreturbo_powermode 2>/dev/null").firstOrNull()?.trim().orEmpty()
+    }
 
     /**
      * 智能档是否开启。只看 mode.txt 归一化后是否等于 auto，不读 perapp 的 `*` 行。
@@ -164,10 +174,16 @@ object RootShell {
         sh(sb.toString())
     }
 
-    /** 受保护文件(禁止清空):perapp_powermode.txt */
-    private val PROTECTED_FILES = setOf(PERAPP.substringAfterLast('/'))
+    /**
+     * 功能文件(禁止清空, 也不进日志列表): 修复 #6 时曾把列表收窄到只剩 *.log,
+     * 结果守护主日志 log.txt 也被排除 → 日志页永远"未找到日志文件"。
+     * 改为【黑名单】: mode/topapp/perapp/auto_control 是功能文件, 其余 .log/.txt 都是日志。
+     */
+    private val PROTECTED_FILES = setOf(
+        "mode.txt", "topapp.txt", PERAPP.substringAfterLast('/'), "auto_control.txt",
+    )
 
-    /** 列出日志文件(*.log 与 *.txt),按修改时间倒序,排除受保护数据文件。 */
+    /** 列出日志文件(*.log 与 *.txt),按修改时间倒序,排除功能文件。 */
     fun listLogFiles(): List<String> =
         shOut("ls -1t " + CTS_DIR + "/*.log " + CTS_DIR + "/*.txt 2>/dev/null")
             .map { it.trim() }
@@ -180,9 +196,15 @@ object RootShell {
     fun readLogTail(path: String, lines: Int = 2000): List<String> =
         shOut("tail -n $lines ${shellQuote(path)} 2>/dev/null")
 
-    /** 截断日志文件;受保护文件拒绝操作。path 经 [shellQuote] 转义(原 P1-9)。 */
+    /** 可清空的日志: .log 文件 + 守护主日志 log.txt + 诊断导出 auto_export.txt。 */
+    private val CLEARABLE_FILES = setOf("log.txt", "auto_export.txt")
+
+    /** 截断日志文件;功能文件拒绝操作。path 经 [shellQuote] 转义(原 P1-9)。 */
     fun clearLog(path: String): Boolean {
-        if (path.substringAfterLast('/') in PROTECTED_FILES) return false
+        val name = path.substringAfterLast('/')
+        if (name in PROTECTED_FILES) return false
+        // 修复回归: 只认 .log 会把守护主日志 log.txt 挡在门外; 现按【黑名单+显式白名单】双保险。
+        if (!(name.endsWith(".log") || name in CLEARABLE_FILES)) return false
         return shOk(": > ${shellQuote(path)}")
     }
 
@@ -209,23 +231,45 @@ object RootShell {
         )
     }
 
+    /** 读 perapp 原文(带旧根路径回落)。三个调用方共用, 避免重复起 shell。 */
+    private fun readPerAppLines(): List<String> {
+        // 旧模块把画像写在根目录。只读 AI 路径时, 未迁移的环境会读出空表, 而 writePerApp
+        // 会拿空表重写 AI 文件 —— 等于把用户 150+ 条画像一次性抹掉(守护只看 AI 路径)。
+        val raw = shOut("cat $PERAPP 2>/dev/null")
+        return if (raw.any { it.isNotBlank() }) raw else shOut("cat $CTS_DIR/perapp_powermode.txt 2>/dev/null")
+    }
+
+    private fun fpsFromPerAppLines(lines: List<String>): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        for (line in lines) {
+            val t = line.trim()
+            if (t.isEmpty() || t.startsWith("#") || t.startsWith("*")) continue
+            val sp = t.split(Regex("\\s+"))
+            if (sp.size < 3) continue
+            sp[2].toIntOrNull()?.let { if (it in 20..240) out[sp[0]] = it }
+        }
+        return out
+    }
+
     fun readPerApp(): LinkedHashMap<String, String> {
         val map = LinkedHashMap<String, String>()
-        val raw = shOut("cat $PERAPP 2>/dev/null")
+        val raw = readPerAppLines()
         for (line in raw) {
             val t = line.trim()
             if (t.isEmpty() || t.startsWith("#") || t.startsWith("*")) continue
             val sp = t.split(Regex("\\s+"))
-            if (sp.size >= 2) map[sp[0]] = sp[1]
+            // 值统一小写: 守护的 findModelByName 与 App 的 Mode.fromKey 都是大小写敏感精确匹配,
+            // 用户手写 "Video"/"Balance" 会导致画像/全局档显示成"跟随全局"。
+            if (sp.size >= 2) map[sp[0]] = sp[1].lowercase()
         }
         return map
     }
 
-    /** 读取全局默认模式(* 行),无则返回 "balance"。 */
+    /** 读取全局默认模式(* 行),无则返回 "balance"。与 readPerApp 同源(含旧根回落)。 */
     fun readGlobalMode(): String {
-        val line = shOut("grep '^\\*' $PERAPP 2>/dev/null | head -1").firstOrNull()?.trim().orEmpty()
+        val line = readPerAppLines().firstOrNull { it.trim().startsWith("*") }?.trim().orEmpty()
         val sp = line.split(Regex("\\s+"))
-        return if (sp.size >= 2) sp[1] else "balance"
+        return if (sp.size >= 2) sp[1].lowercase() else "balance"
     }
 
     /**
@@ -263,13 +307,22 @@ object RootShell {
         return shOk("mkdir -p $AI_DIR; echo '$s' > $AI_DIR/thermal_headroom.txt")
     }
 
-    /**
-     * 写回整个画像表 + `*` 行。`*` 只保留四档 token，auto 会被收成已有四档或 balance。
-     * 不写 mode.txt。
-     */
+    /** 写回整个画像表 + 全局默认;base64 落地避免特殊字符破坏 shell。 */
     fun writePerApp(profiles: Map<String, String>, globalMode: String): Boolean {
-        val text = com.ktwo.cts.data.PerAppStar.render(profiles, globalMode, readGlobalMode())
-        return writeTextAtomic(PERAPP, text)
+        val sb = StringBuilder()
+        sb.append("# 应用画像: 包名 模式 (由 OnePlus V Pro App 管理)\n")
+        sb.append("# 模式: powersave/balance/performance/fast/game_heavy/game_lite/video/social/reading/music\n")
+        sb.append("* ").append(globalMode).append("\n\n")
+        // 第三列是 per-app 的 FAS 目标帧率(守护会读)。整体重写时若丢掉它, 用户的每游戏帧率设置
+        // 会在任何一次切档/改画像后无声消失。
+        val fps = fpsFromPerAppLines(readPerAppLines())
+        for ((pkg, mode) in profiles) {
+            if (pkg.isBlank() || mode.isBlank() || mode == "follow") continue
+            sb.append(pkg).append(" ").append(mode)
+            fps[pkg]?.let { if (it in 20..240) sb.append(" ").append(it) }
+            sb.append("\n")
+        }
+        return writeTextAtomic(PERAPP, sb.toString())
     }
 
     fun setPerApp(pkg: String, mode: String, globalMode: String): Boolean {
@@ -296,8 +349,8 @@ object RootShell {
     }
 
     /**
-     * 只改 perapp 的 `*` 行，保留已配置的应用画像。不写 mode.txt。
-     * `*` 只接受四档；传入 auto 时保留文件里已有的四档，没有才写成 balance。
+     * 只改全局默认模式(perapp 的 * 行),保留所有已配置的应用画像。
+     * 用于"智能档"总开关: 切到 auto / 切回 balance 时持久化全局默认,跨重启保持。
      */
     fun setGlobalMode(globalMode: String): Boolean = writePerApp(readPerApp(), globalMode)
 
@@ -588,7 +641,27 @@ object RootShell {
      * 让这些用户(实测是大多数)永远读不到数据。这里新路径有内容就用新的, 否则回退旧路径。
      * 注意: 不用一次性 cp 迁移, 否则老守护继续写旧路径时 App 会显示一份"冻结"的旧数据。
      */
+    /** Ace5 O2：仅 auto_status/capabilities 优先读 App 私有镜像（Daemon 双写）。 */
+    private val KIN_AI_MIRROR_NAMES = setOf("auto_status.txt", "capabilities.txt")
+
+    /** 与 Daemon 镜像路径一致：`/data/data/<pkg>/files/kin_ai/<name>`（user0 → /data/user/0）。 */
+    private fun kinAiMirrorPath(name: String): String {
+        val pkg = com.ktwo.cts.BuildConfig.APPLICATION_ID
+        return "/data/user/0/$pkg/files/kin_ai/$name"
+    }
+
+    private fun readDirectFile(path: String): String =
+        runCatching {
+            val f = java.io.File(path)
+            if (f.canRead()) f.readText() else ""
+        }.getOrDefault("").trim()
+
     private fun readAiFile(name: String): String {
+        // O2：status/capabilities 先试 kin_ai 镜像，再 sdcard AI/、旧根路径，最后 root cat
+        if (name in KIN_AI_MIRROR_NAMES) {
+            val mir = readDirectFile(kinAiMirrorPath(name))
+            if (mir.isNotBlank()) return mir
+        }
         // 有存储权限的机型可直读, 免一次 root 往返
         for (d in listOf(AI_DIR, CTS_DIR)) {
             runCatching {
@@ -598,6 +671,14 @@ object RootShell {
         }
         val newF = "$AI_DIR/$name"
         val oldF = "$CTS_DIR/$name"
+        if (name in KIN_AI_MIRROR_NAMES) {
+            val mir = kinAiMirrorPath(name)
+            return execTimed(
+                3,
+                "sh -c 'if [ -s $mir ]; then cat $mir 2>/dev/null; " +
+                    "elif [ -s $newF ]; then cat $newF 2>/dev/null; else cat $oldF 2>/dev/null; fi'",
+            )
+        }
         return execTimed(3, "sh -c 'if [ -s $newF ]; then cat $newF 2>/dev/null; else cat $oldF 2>/dev/null; fi'")
     }
 
@@ -685,21 +766,49 @@ object RootShell {
     fun readAutoStatusSnapshot(): AutoStatusRead {
         val aliveSep = "@@KIN_ALIVE@@"
         val modeSep = "@@KIN_MODE@@"
-        val aiSep = com.ktwo.cts.data.AutoStatusSource.AI
-        val rootSep = com.ktwo.cts.data.AutoStatusSource.ROOT
+        // O2：先无 root 直读 kin_ai 镜像 / sdcard，成功则只补 alive+mode
+        run {
+            val direct = sequenceOf(
+                kinAiMirrorPath("auto_status.txt"),
+                "$AI_DIR/auto_status.txt",
+                "$CTS_DIR/auto_status.txt",
+            ).map { readDirectFile(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
+            if (direct.isNotBlank()) {
+                // 过 ModeFile.normalize: BOM/大小写/两端空白与守护一致。
+                // 旧实现直接 trim, 记事本存的 "\uFEFFauto" 不等于 "auto" → 监控页会把实时数字全藏掉。
+                val mode = com.ktwo.cts.data.ModeFile.normalize(readDirectFile("$CTS_DIR/mode.txt"))
+                    .ifEmpty {
+                        com.ktwo.cts.data.ModeFile.normalize(
+                            execTimed(3, "cat $CTS_DIR/mode.txt 2>/dev/null")
+                        )
+                    }
+                return AutoStatusRead(direct, daemonAlive(), null, mode.ifEmpty { null })
+            }
+        }
+        val mir = kinAiMirrorPath("auto_status.txt")
         val out = execTimed(
             3,
-            // 同一往返取出 AI/ 与根目录两份 auto_status，再加上守护存活与 mode.txt。
-            // 展示用较新的一帧（见 AutoStatusSource）；mode.txt 才是当前情景，不用 resolved 顶替。
-            "sh -c 'echo $aiSep; cat $AI_DIR/auto_status.txt 2>/dev/null; " +
-                "echo $rootSep; cat $CTS_DIR/auto_status.txt 2>/dev/null; " +
+            // kin_ai 镜像 → AI/ → 旧根路径; 同一往返再取守护存活与 mode.txt。
+            // mode.txt 是当前情景模式。离开 auto 后 auto_status 会停更, 不能拿它的 resolved 当模式。
+            "sh -c 'if [ -s $mir ]; then cat $mir 2>/dev/null; " +
+                "elif [ -s $AI_DIR/auto_status.txt ]; then cat $AI_DIR/auto_status.txt 2>/dev/null; " +
+                "else cat $CTS_DIR/auto_status.txt 2>/dev/null; fi; " +
                 "echo $aliveSep; pidof Kinetic 2>/dev/null; echo $modeSep; " +
                 "cat $CTS_DIR/mode.txt 2>/dev/null'"
         )
-        val parts = com.ktwo.cts.data.AutoStatusSource.parse(out)
-        if (parts.shellOk) {
-            return if (parts.raw.isNotEmpty()) AutoStatusRead(parts.raw, parts.alive, null, parts.mode)
-            else AutoStatusRead("", parts.alive, AutoStatusRead.Fail.NO_FILE, parts.mode)
+        val aliveAt = out.indexOf(aliveSep)
+        val modeAt = out.indexOf(modeSep)
+        if (aliveAt >= 0) {
+            val pidEnd = if (modeAt > aliveAt) modeAt else out.length
+            val raw = out.substring(0, aliveAt).trim()
+            val pid = out.substring(aliveAt + aliveSep.length, pidEnd).trim()
+            // 有存活分隔符 = shell 确实跑起来了。mode 分隔符缺失时不覆盖调用方上次读到的模式。
+            val mode = if (modeAt > aliveAt) {
+                com.ktwo.cts.data.ModeFile.normalize(out.substring(modeAt + modeSep.length))
+                    .ifEmpty { null }
+            } else null
+            return if (raw.isNotEmpty()) AutoStatusRead(raw, pid.isNotEmpty(), null, mode)
+            else AutoStatusRead("", pid.isNotEmpty(), AutoStatusRead.Fail.NO_FILE, mode)
         }
         // 没有分隔符: 这条复合命令没跑起来(个别 ROM 的 sh -c 嵌套/超时包装会失败) —— 退回旧式分开读,
         // 保证不比旧版本差; 仍失败才判定 root 不可用。这一轮不猜 mode, 交给调用方保留上次。
@@ -748,20 +857,25 @@ object RootShell {
      * 判定前台包名当前生效的模式,镜像 daemon 优先级:黑名单→跟随全局;perapp 覆盖优先于
      * config 画像;都没有则基础(全局)模式。仅用于通知/悬浮窗显示,近似即可。
      */
-    fun resolveActiveMode(fg: String): ActiveMode? {
-        // 通知上的全局情景只认 mode.txt。读不到返回 null，调用方保留上次，不用 perapp `*` 或 coreturbo 顶上。
-        val global = readModeFile() ?: return null
+    fun resolveActiveMode(fg: String): ActiveMode {
+        // 只按 mode.txt 显示: App 没有存储权限(Manifest 未声明任何 storage 权限),
+        // File.lastModified() 对 /sdcard/Android/Kin 恒返回 0, 在这里做"谁最后写"的裁决
+        // 只会永远判 mode.txt 赢 —— 不如老老实实以 mode.txt 为准, 裁决交给有 root 的守护。
+        val global = (readModeFile() ?: readGlobalMode()).trim().lowercase()
         // auto 模式「智能/FSM 独占」: 不套 App 画像/perapp,一律显示智能档(与 daemon 行为一致)。
         if (global == "auto") return ActiveMode(false, "auto")
-        if (fg.isBlank()) return ActiveMode(false, global)
+        // 未知 token(powercfg.sh 的 init/pedestal、手写错值)收敛到 balance,
+        // 否则通知栏/首页会落到 Mode.fromKey → FOLLOW 显示"跟随全局", 与实际档位不符。
+        val knownGlobal = com.ktwo.cts.data.Mode.entries.firstOrNull { it.key == global }?.key ?: "balance"
+        if (fg.isBlank()) return ActiveMode(false, knownGlobal)
         val raw = readConfigRaw()
         if (raw.isNotBlank()) runCatching {
             val o = org.json.JSONObject(raw)
             o.optJSONArray("package_blacklist")?.let { bl ->
                 for (i in 0 until bl.length())
-                    if (matchPkg(bl.optString(i), fg)) return ActiveMode(false, global)
+                    if (matchPkg(bl.optString(i), fg)) return ActiveMode(false, knownGlobal)
             }
-            readPerApp()[fg]?.let { if (it.isNotBlank() && it != "follow") return ActiveMode(true, it) }
+            readPerApp()[fg]?.let { if (it.isNotBlank() && it != "follow") return ActiveMode(true, it.lowercase()) }
             o.optJSONArray("models")?.let { models ->
                 for (i in 0 until models.length()) {
                     val m = models.optJSONObject(i) ?: continue
@@ -773,19 +887,53 @@ object RootShell {
             }
         }
         // config 读不到时仍尊重 perapp 覆盖
-        readPerApp()[fg]?.let { if (it.isNotBlank() && it != "follow") return ActiveMode(true, it) }
-        return ActiveMode(false, global)
+        readPerApp()[fg]?.let { if (it.isNotBlank() && it != "follow") return ActiveMode(true, it.lowercase()) }
+        return ActiveMode(false, knownGlobal)
     }
 
     /**
      * 无障碍服务推送当前前台包名给 daemon(写 topapp.txt,daemon inotify 即时消费)。
      * 异步提交不阻塞调用线程;持久 su 会话开销极小。包名仅含 [A-Za-z0-9._:],单引号安全。
      */
+    // 专用单线程: Shell.cmd() 在 su 会话未就绪时会阻塞到用户点授权框, 不能跑在无障碍主线程
+    // (会 ANR)。submit() 只是提交执行, 但 getShell 的阻塞发生在提交之前。
+    private val pushExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "kin-push").apply { isDaemon = true }
+    }
+    // 只保留"最新待写包名": su 会话卡住(等授权/高负载)时, 前台可能连切好几次。
+    // 逐条排队会让守护消费到一串过期前台, 这里合并成"最后写入者生效"。
+    private val pushLock = Any()
+    private var pushPending: String? = null
+    private var pushRunning = false
+
     fun pushTopApp(pkg: String) {
         if (pkg.isBlank() ||
             !pkg.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == ':' }) return
-        runCatching {
-            Shell.cmd("mkdir -p $CTS_DIR; printf '%s' '$pkg' > $CTS_DIR/topapp.txt").submit()
+        synchronized(pushLock) {
+            pushPending = pkg
+            if (pushRunning) return
+            pushRunning = true
+        }
+        pushExec.execute { drainPushQueue() }
+    }
+
+    private fun drainPushQueue() {
+        while (true) {
+            val next = synchronized(pushLock) {
+                val p = pushPending
+                pushPending = null
+                if (p == null) pushRunning = false
+                p
+            } ?: return
+            runCatching {
+                // 原子替换: 直接 `> topapp.txt` 会先截断, 守护每 tick 读盘时可能读到空文件或半截包名。
+                // 半截包名(如 "com.ten")仍然通过 validPackageName —— 会被当成真实前台, 画像/类别全部
+                // 对不上, 表现为"切到某个 App 后档位莫名其妙退化"。写成 tmp + mv, inotify 走 IN_MOVED_TO。
+                Shell.cmd(
+                    "mkdir -p $CTS_DIR && printf '%s' '$next' > $CTS_DIR/topapp.txt.tmp && " +
+                        "mv -f $CTS_DIR/topapp.txt.tmp $CTS_DIR/topapp.txt"
+                ).submit()
+            }
         }
     }
 }

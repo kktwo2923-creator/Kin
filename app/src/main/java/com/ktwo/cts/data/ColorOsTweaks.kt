@@ -16,7 +16,14 @@ object ColorOsTweaks {
     // 服务名候选: 不同 ColorOS 版本/机型服务名可能不同, 探测到哪个就操作哪个。
     private val OIFACE_SVCS = listOf("oiface")
     private val HORAE_SVCS = listOf("horae")
-    private val GAMEOPT_SVCS = listOf("oplus_gameopt", "gameopt")
+    // 真机(PCS00/ColorOS 16)实测: 服务名是 vendor.oplus.hardware.gameopt-service,
+    // init.svc/persist.sys.gameopt.enable 都为空, 只有进程在跑 —— 旧候选名全都探测不到,
+    // 导致 GameOpt 无论开关都显示关(通篇检测外的用户实测反馈, 2026-11-04)。
+    private val GAMEOPT_SVCS = listOf(
+        "vendor.oplus.hardware.gameopt-service",
+        "oplus_gameopt",
+        "gameopt",
+    )
 
     // ── 设备识别 ──────────────────────────────────────────────────────────────
 
@@ -80,7 +87,69 @@ object ColorOsTweaks {
     fun isOifaceOn(): Boolean = anyServiceRunning(OIFACE_SVCS)
 
     fun setOiface(on: Boolean): Boolean =
-        setService("persist.sys.oiface.enable", OIFACE_SVCS, on)
+        if (on) restoreOifaceEnable()
+        else setService("persist.sys.oiface.enable", OIFACE_SVCS, false)
+
+    // true 路径与 Daemon 同规则：读 build.prop 原值并条件写回。false 仍走 setService 写 0+stop。
+    // 不改 setService（horae / GameOpt 仍写死 1/0）。
+    private data class OifaceSh(val launched: Boolean, val code: Int?, val out: String) {
+        fun timedOut(): Boolean = code == 124 || code == 137 || code == 143
+        fun ok(): Boolean = launched && code == 0
+        fun trim(): String = OifaceRestore.trimCopy(out)
+    }
+
+    private fun oifaceTimed(cmd: String): OifaceSh {
+        val raw = runCatching {
+            RootShell.exec("timeout -k 1 1 $cmd; printf '\\n__EI__:%s\\n' \$?")
+        }.getOrDefault("")
+        val marker = raw.lastIndexOf("__EI__:")
+        if (marker < 0) return OifaceSh(false, null, "")
+        val code = raw.substring(marker + 7).trim().toIntOrNull()
+        val out = raw.substring(0, marker).trimEnd()
+        return OifaceSh(true, code, out)
+    }
+
+    private fun oifaceClassify(sv: OifaceSh, pid: OifaceSh): OifaceRestore.ServiceState {
+        val pidOk = pid.launched && !pid.timedOut() && (pid.code == 0 || pid.code == 1)
+        val alive = pidOk && pid.trim().isNotEmpty()
+        return OifaceRestore.classifyService(sv.ok(), sv.trim(), pidOk, alive)
+    }
+
+    private fun oifaceRereadState(): OifaceRestore.ServiceState {
+        val sv = oifaceTimed("getprop init.svc.oiface")
+        val pid = oifaceTimed("pidof oiface")
+        return oifaceClassify(sv, pid)
+    }
+
+    private fun restoreOifaceEnable(): Boolean = runCatching {
+        val file = oifaceTimed("cat ${OifaceRestore.BUILD_PROP_PATH}")
+        val orig = if (file.ok()) OifaceRestore.parseOrig(file.out) else null
+        val pr = oifaceTimed("getprop ${OifaceRestore.ENABLE_PROP}")
+        val sv = oifaceTimed("getprop init.svc.oiface")
+        val pid = oifaceTimed("pidof oiface")
+        val plan = OifaceRestore.decide(orig, pr.ok(), pr.trim(), oifaceClassify(sv, pid))
+        when (plan.action) {
+            OifaceRestore.Action.HoldInvalidOrig,
+            OifaceRestore.Action.HoldPropUnknown -> false
+            OifaceRestore.Action.SkipAlreadyOk,
+            OifaceRestore.Action.SkipServiceUnknown -> true
+            OifaceRestore.Action.StartOnce -> {
+                oifaceTimed("start oiface >/dev/null 2>&1")
+                oifaceRereadState()
+                true
+            }
+            OifaceRestore.Action.WriteOrig -> {
+                if (!OifaceRestore.isPureDigits(plan.orig)) return@runCatching false
+                oifaceTimed("setprop ${OifaceRestore.ENABLE_PROP} ${plan.orig}")
+                val after = oifaceRereadState()
+                if (OifaceRestore.shouldStartAfterReread(after)) {
+                    oifaceTimed("start oiface >/dev/null 2>&1")
+                    oifaceRereadState()
+                }
+                true
+            }
+        }
+    }.getOrDefault(false)
 
     // ── horae: 与调度、温控相关的系统服务(命令已实机确认) ───────────────────
 

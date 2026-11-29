@@ -14,7 +14,9 @@ import com.ktwo.cts.data.SmartPolicyCfg
 import com.ktwo.cts.data.SmartSurvey
 import com.ktwo.cts.data.SmartSurveyStore
 import com.ktwo.cts.data.SurveyAnswers
+import com.ktwo.cts.data.SurveyChange
 import com.ktwo.cts.data.SurveyContext
+import com.ktwo.cts.data.SurveyPlan
 import com.ktwo.cts.root.RootShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.ktwo.cts.data.toStableString
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -44,6 +47,8 @@ data class SmartLiveStatus(
     val nightWake: Int = -1,       // 学到的起床时刻(当日分钟数), -1 = 未学到
     val cpuMaxLittle: Int = 0,     // 当前生效频率上限, 单位 MHz(auto_status 已是 MHz, 不要再 /1000)
     val cpuMaxBig: Int = 0,        // 当前生效频率上限, 单位 MHz
+    val screenOn: Boolean = true,  // false=息屏(守护刷新变慢, 频率校验要放宽)
+    val charging: Boolean = false, // 充电中(充电策略只在插电时生效)
     val valid: Boolean = false,
 ) {
     companion object {
@@ -64,10 +69,75 @@ data class SmartLiveStatus(
                 nightWake = gi("night_wake", -1),
                 cpuMaxLittle = gi("cpu_max_little", 0),
                 cpuMaxBig = gi("cpu_max_big", 0),
+                screenOn = gi("screen", 1) != 0,
+                charging = gi("charging", 0) != 0,
                 // 只要能解析出任意 key=value 就算有效: 老模块字段集不同, 不能用 fsm 卡死。
                 valid = m.isNotEmpty(),
             )
         }
+    }
+}
+
+/** 应用后校验的一项: status 0=OK 1=WARN 2=INFO。 */
+data class SurveyCheck(val label: String, val status: Int, val detail: String) {
+    fun toBundle(): String = JSONObject().apply {
+        put("label", label); put("status", status); put("detail", detail)
+    }.toString()
+    companion object {
+        fun fromBundle(s: String): SurveyCheck? = runCatching {
+            val o = JSONObject(s)
+            SurveyCheck(o.optString("label"), o.optInt("status"), o.optString("detail"))
+        }.getOrNull()
+    }
+}
+
+/** 问卷应用结果: ok 只表示"写盘成功"; 是否真的生效看 checks。 */
+data class SurveyApplyResult(
+    val ok: Boolean,
+    val changes: List<SurveyChange> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val checks: List<SurveyCheck> = emptyList(),
+    /** 非空时优先于"已按回答调整智能调度"/"写入失败"显示。 */
+    val message: String = "",
+) {
+    /** 供 rememberSaveable 持久化(转屏时结果卡不丢)。 */
+    fun toBundle(): String = JSONObject().apply {
+        put("ok", ok); put("message", message)
+        put("changes", JSONArray(changes.map { c ->
+            JSONObject().apply {
+                put("label", c.label); put("from", c.from); put("to", c.to)
+                put("delta", c.delta); put("stateKey", c.stateKey)
+                put("kind", c.kind); put("capped", c.capped)
+            }
+        }))
+        put("warnings", JSONArray(warnings))
+        put("checks", JSONArray(checks.map { JSONObject(it.toBundle()) }))
+    }.toString()
+
+    companion object {
+        fun fromBundle(s: String?): SurveyApplyResult? = runCatching {
+            if (s.isNullOrBlank()) return null
+            val o = JSONObject(s)
+            val cs = o.optJSONArray("changes")
+            val changes = ArrayList<SurveyChange>()
+            if (cs != null) for (i in 0 until cs.length()) {
+                val c = cs.getJSONObject(i)
+                changes += SurveyChange(
+                    label = c.optString("label"), from = c.optString("from"),
+                    to = c.optString("to"), delta = c.optString("delta"),
+                    stateKey = c.optString("stateKey"), kind = c.optString("kind"),
+                    capped = c.optBoolean("capped"),
+                )
+            }
+            val ws = o.optJSONArray("warnings")
+            val warnings = if (ws == null) emptyList() else List(ws.length()) { ws.getString(it) }
+            val ks = o.optJSONArray("checks")
+            val checks = ArrayList<SurveyCheck>()
+            if (ks != null) for (i in 0 until ks.length()) {
+                SurveyCheck.fromBundle(ks.getJSONObject(i).toString())?.let { checks += it }
+            }
+            SurveyApplyResult(o.optBoolean("ok"), changes, warnings, checks, o.optString("message"))
+        }.getOrNull()
     }
 }
 
@@ -92,15 +162,8 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
     private val _catEditing = MutableStateFlow(AppCatPolicyCfg())
     val catEditing: StateFlow<AppCatPolicyCfg> = _catEditing.asStateFlow()
 
-    /** 游戏态调速器偏好(Function.AutoMode.gaming_gov): 空 = 关; 落盘副本 + 编辑副本。 */
-    private val _gamingGov = MutableStateFlow(GAMING_GOV_DEFAULT)
-    private val _gamingGovEditing = MutableStateFlow(GAMING_GOV_DEFAULT)
-    val gamingGov: StateFlow<String> = _gamingGovEditing.asStateFlow()
-
-    /** FAS 帧感知调频开关(Function.AutoMode.fas_enable, 守护默认开)。 */
-    private val _fasEnable = MutableStateFlow(true)
-    private val _fasEnableEditing = MutableStateFlow(true)
-    val fasEnable: StateFlow<Boolean> = _fasEnableEditing.asStateFlow()
+    // 游戏调度 UI 已移除(系统接管): 本页不再暴露 gaming_gov / fas_enable;
+    // save / 问卷路径强制规范化为 gaming_gov=""、fas_enable=false。
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
@@ -108,12 +171,25 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
     private val _dirty = MutableStateFlow(false)
     val dirty: StateFlow<Boolean> = _dirty.asStateFlow()
 
+    /**
+     * 上次 reload 是否真的读到了配置。false 时 editing 只是默认基线,
+     * 此时写回会把六个状态/分类策略里用户没动过的键全部写成默认值。
+     */
+    @Volatile private var loaded = false
+
+    /** 最近一次成功读到并合并后的配置文本(reload 缓存), 供问卷"应用前预览"同步计算。 */
+    @Volatile private var baseRaw: String = ""
+
     private val _saveResult = MutableStateFlow<Boolean?>(null)
     val saveResult: StateFlow<Boolean?> = _saveResult.asStateFlow()
 
-    /** 问卷「完成并应用」的结果(与手动保存分开, 提示语不同)。 */
-    private val _surveyResult = MutableStateFlow<Boolean?>(null)
-    val surveyResult: StateFlow<Boolean?> = _surveyResult.asStateFlow()
+    /** 问卷「完成并应用」的结果(与手动保存分开, 提示语不同); 含改动清单与回读校验。 */
+    private val _surveyResult = MutableStateFlow<SurveyApplyResult?>(null)
+    val surveyResult: StateFlow<SurveyApplyResult?> = _surveyResult.asStateFlow()
+
+    /** 是否正在写盘+回读。确认框要等回读结束才关, 没有门闩就可能重复叠加同一次回答。 */
+    private val _applying = MutableStateFlow(false)
+    val applying: StateFlow<Boolean> = _applying.asStateFlow()
 
     // 1.5s 轮询 auto_status(当前状态高亮 + alpha); WhileSubscribed: 页面不在前台收集时
     // 自动停止, 不让 root cat 在后台一直空转。
@@ -151,6 +227,10 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
             try {
                 // 读合并视图(config 出厂 ⊕ settings 覆盖): 展示的即守护实际生效值。
                 val raw = withContext(Dispatchers.IO) { com.ktwo.cts.data.KinSettings.merged() }
+                // 空串 = 没读到(无 root / 模块未装), 不是"配置为空"。parse("") 会安静返回默认基线,
+                // 把它当成功会让保存/问卷拿默认值覆盖覆盖层。
+                if (raw.isBlank()) { loaded = false; return@launch }
+                baseRaw = raw
                 val parsed = SmartPolicyCfg.parse(raw)
                 _cfg.value = parsed
                 _editing.value = normalize(parsed.states)
@@ -159,12 +239,6 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
                 val cat = AppCatPolicyCfg.parse(raw).copy(rawJson = "")
                 _catCfg.value = cat
                 _catEditing.value = cat
-                val gov = parseGamingGov(raw)
-                _gamingGov.value = gov
-                _gamingGovEditing.value = gov
-                val fas = parseFasEnable(raw)
-                _fasEnable.value = fas
-                _fasEnableEditing.value = fas
                 _dirty.value = false
                 // Policy 映射(c0=小核簇, c1=大核簇)-> 本机 cpuinfo_max_freq。
                 withContext(Dispatchers.IO) {
@@ -172,18 +246,11 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
                     _hwMaxL.value = readHwMaxKhz(pm.policyOf(0))
                     _hwMaxB.value = readHwMaxKhz(pm.policyOf(1))
                 }
+                loaded = true
             } catch (_: Throwable) {
-                // 读盘失败: 全部副本回到默认基线并清 dirty, 否则后续编辑以内存残值为基线,
-                // 保存时可能拿默认值覆盖真实配置。
-                _cfg.value = SmartPolicyCfg()
-                _editing.value = normalize(emptyMap())
-                _catCfg.value = AppCatPolicyCfg()
-                _catEditing.value = AppCatPolicyCfg()
-                _gamingGov.value = GAMING_GOV_DEFAULT
-                _gamingGovEditing.value = GAMING_GOV_DEFAULT
-                _fasEnable.value = true
-                _fasEnableEditing.value = true
-                _dirty.value = false
+                // 读盘失败: 保留上次成功读到的值(首次加载则仍是默认基线), 只标记「未加载」,
+                // save()/applySurvey() 会据此拒绝写回, 避免拿默认值覆盖真实配置。
+                loaded = false
             } finally {
                 _loading.value = false
             }
@@ -204,46 +271,20 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
 
     private fun recomputeDirty() {
         _dirty.value = _editing.value != normalize(_cfg.value.states) ||
-            _catEditing.value != _catCfg.value ||
-            _gamingGovEditing.value != _gamingGov.value ||
-            _fasEnableEditing.value != _fasEnable.value
+            _catEditing.value != _catCfg.value
     }
 
-    /** 修改 FAS 开关(仅改内存副本)。 */
-    fun setFasEnable(on: Boolean) {
-        _fasEnableEditing.value = on
-        recomputeDirty()
-    }
-
-    /** 从 config.json 读 fas_enable(容错字符串/布尔; 键缺省 = 守护默认开)。 */
-    private fun parseFasEnable(raw: String): Boolean = runCatching {
-        val a = JSONObject(raw).optJSONObject("Function")?.optJSONObject("AutoMode")
-            ?: return@runCatching true
-        when (a.optString("fas_enable", "true").trim().lowercase()) {
-            "false", "0", "no", "off" -> false
-            else -> true
-        }
-    }.getOrDefault(true)
-
-    /** 修改游戏态调速器偏好(仅改内存副本; 空 = 关)。 */
-    fun setGamingGov(v: String) {
-        _gamingGovEditing.value = v
-        recomputeDirty()
-    }
-
-    /** 从 config.json 读 gaming_gov; 键不存在 = 守护内置默认(hm/hmbird/scx)。 */
-    private fun parseGamingGov(raw: String): String = runCatching {
-        val a = JSONObject(raw).optJSONObject("Function")?.optJSONObject("AutoMode")
-        if (a != null && a.has("gaming_gov")) a.optString("gaming_gov") else GAMING_GOV_DEFAULT
-    }.getOrDefault(GAMING_GOV_DEFAULT)
-
-    /** 把编辑中的 gaming_gov + fas_enable 并进 config JSON(只动这两个键, 其余原样)。 */
-    private fun mergeGamingGov(raw: String): String = runCatching {
+    /**
+     * 系统接管规范化: 智能策略保存/问卷落盘时强制
+     * Function.AutoMode.gaming_gov=""、fas_enable=false，清除旧盘开值幽灵。
+     * 只动这两键，其余原样。
+     */
+    private fun forceGamingSystemTakeover(raw: String): String = runCatching {
         val o = JSONObject(raw)
         val f = o.optJSONObject("Function") ?: JSONObject().also { o.put("Function", it) }
         val a = f.optJSONObject("AutoMode") ?: JSONObject().also { f.put("AutoMode", it) }
-        a.put("gaming_gov", _gamingGovEditing.value)
-        a.put("fas_enable", _fasEnableEditing.value.toString())
+        a.put("gaming_gov", "")
+        a.put("fas_enable", "false")
         o.toStableString()
     }.getOrDefault(raw)
 
@@ -274,13 +315,17 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
     /** 保存 fsm_policy + app_policy(读-改-写, 其余节点保留); 结果经 saveResult 发布。 */
     fun save() {
         viewModelScope.launch {
+            if (!loaded) {           // 基线不是真实配置时禁止写回, 否则会写进一堆默认值
+                _saveResult.value = false
+                return@launch
+            }
             val ok = runCatching {
                 // 本页是 app_policy 家族的编辑器 → includeAppPolicy=true, 用户的分类策略编辑进覆盖层;
                 // 读改写整体在 updateOverlay 锁内完成, config.json 不动。
                 val written = com.ktwo.cts.data.KinSettings.updateOverlay(
                     getApplication(), includeAppPolicy = true,
                 ) { raw ->
-                    mergeGamingGov(
+                    forceGamingSystemTakeover(
                         _catEditing.value.mergeInto(
                             SmartPolicyCfg(states = _editing.value).mergeInto(raw)
                         )
@@ -293,19 +338,46 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 应用前预览(纯函数, 不写盘): 未加载到真实配置时返回 null。 */
+    fun previewSurvey(answers: SurveyAnswers): SurveyPlan? {
+        if (!loaded || baseRaw.isBlank()) return null
+        val ctx = SurveyContext(
+            alpha = if (live.value.valid) live.value.alpha else 500,
+            hwMaxL = hwMaxL.value,
+            hwMaxB = hwMaxB.value,
+        )
+        return runCatching {
+            val base = forceGamingSystemTakeover(
+                _catEditing.value.mergeInto(
+                    SmartPolicyCfg(states = _editing.value).mergeInto(baseRaw)
+                )
+            )
+            SmartSurvey.plan(answers, base, ctx)
+        }.getOrNull()
+    }
+
     /**
      * 完成问卷(确认-或-纠正): 在当前生效值基础上按回答做相对调整, 落盘;
      * 纠正了睡眠时间时再经 auto_control.txt 下发 night_seed 纠正 daemon 的夜间学习
      * (学习样本 >=3 后会覆盖配置里的 night_start/end, 只改配置不够)。
-     * 成功后记录最新回答 + 追加历史 + 清除「稍后再说」。结果经 surveyResult 发布。
+     * expected: 应用前确认页里用户看到的那个计划。写盘前会重算一次, 若基线(合并配置)或
+     *           alpha 已变化导致计划不同, 直接取消写入并要求重新回答 —— 不能静默把另一个计划写进去。
+     * 写盘成功后回读 mode/auto_status, 生成「是否真的生效」的校验项。
      */
-    fun applySurvey(answers: SurveyAnswers) {
+    fun applySurvey(answers: SurveyAnswers, expected: SurveyPlan? = null) {
         viewModelScope.launch {
+            if (!loaded) {           // 问卷是"相对调整", 基线不对会写坏真实配置
+                _surveyResult.value = SurveyApplyResult(ok = false, message = "配置尚未加载，无法写入。")
+                return@launch
+            }
+            if (_applying.value) return@launch    // 防止确认框未关时重复叠加同一次回答
+            _applying.value = true
+            var applied: SurveyPlan? = null
+            var drift = false
+            var written = false
             val ok = runCatching {
                 // 顺序: 先纠正学习数据(幂等, 重试无副作用), 再写配置。反过来的话
                 // 配置写成功而 night_seed 失败, 用户重试会在已抬高的基线上再叠一层相对调整。
-                // 学到窗口(样本>=3)后学习值覆盖配置, night_seed 是唯一有效纠正通道 ——
-                // 它失败必须整体算失败, 让用户看到"写入失败"并可重试。
                 val needSeed = !answers.nightOk && answers.nightTouched
                 val seeded = if (needSeed) withContext(Dispatchers.IO) {
                     RootShell.sendAutoControl(
@@ -314,46 +386,201 @@ class SmartPolicyVm(app: Application) : AndroidViewModel(app) {
                 } else true
                 if (!seeded) return@runCatching false
 
-                val surveyCtx = SurveyContext(
+                val ctx = SurveyContext(
                     // alpha 不设界后负值也是合法学习值, 用 valid(是否读到状态)判"未知", 不能用符号判。
                     alpha = if (live.value.valid) live.value.alpha else 500,
                     hwMaxL = hwMaxL.value,
                     hwMaxB = hwMaxB.value,
                 )
                 // 问卷结果同样只落覆盖层 settings.json(本页编辑 app_policy → includeAppPolicy=true)
-                val written = com.ktwo.cts.data.KinSettings.updateOverlay(
+                written = com.ktwo.cts.data.KinSettings.updateOverlay(
                     getApplication(), includeAppPolicy = true,
                 ) { raw ->
-                    // 以界面所见为基线: 未保存的手动编辑(状态覆盖+分类策略+游戏调度开关)先并入,
+                    // 以界面所见为基线: 未保存的手动编辑(状态覆盖+分类策略)先并入,
                     // 相对加减与问卷里展示的"当前上限"一致(顺带把脏编辑一起落盘, 不丢用户改动)。
-                    // mergeGamingGov 必须套: 否则用户刚拨的 风驰/FAS 开关会被问卷落盘+reload 静默回弹。
-                    val base = mergeGamingGov(
+                    val base = forceGamingSystemTakeover(
                         _catEditing.value.mergeInto(
                             SmartPolicyCfg(states = _editing.value).mergeInto(raw)
                         )
                     )
-                    SmartSurvey.apply(answers, base, surveyCtx)
-                }
-                if (written) {
-                    val ctx = getApplication<Application>()
-                    Prefs.setSmartSurvey(ctx, answers.toJson())
-                    Prefs.appendSmartSurveyHistory(ctx, answers.toJson())
-                    Prefs.setSmartSurveySnooze(ctx, 0L)
-                    // 落盘副本(存 /sdcard/Android/Kin/AI): 清 App 数据也不丢, 失败静默。
-                    SmartSurveyStore.backup(ctx)
-                    reload()
+                    val plan = SmartSurvey.plan(answers, base, ctx)
+                    if (expected != null && plan.json != expected.json) {
+                        // 合并配置/alpha 在确认期间变了: 不能替用户写另一个计划。
+                        drift = true
+                        return@updateOverlay raw
+                    }
+                    applied = plan
+                    plan.json
                 }
                 written
             }.getOrDefault(false)
-            _surveyResult.value = ok
+
+            if (!ok || !written) {
+                _applying.value = false
+                _surveyResult.value = SurveyApplyResult(ok = false, message = "写入失败,请检查 Root 权限。")
+                return@launch
+            }
+            if (drift) {
+                _applying.value = false
+                _surveyResult.value = SurveyApplyResult(
+                    ok = false,
+                    message = "配置在你确认后发生了变化，已取消写入，请重新回答。",
+                    checks = listOf(SurveyCheck("配置变化", 1, "当前生效配置与你刚确认的不一致。")),
+                )
+                return@launch
+            }
+            val ctxApp = getApplication<Application>()
+            Prefs.setSmartSurvey(ctxApp, answers.toJson())
+            Prefs.appendSmartSurveyHistory(ctxApp, answers.toJson())
+            Prefs.setSmartSurveySnooze(ctxApp, 0L)
+            // 落盘副本(存 /sdcard/Android/Kin/AI): 清 App 数据也不丢, 失败静默。
+            SmartSurveyStore.backup(ctxApp)
+            reload()
+            // 给配置热重载与一个 FSM tick 留时间(亮屏最慢 4s), 再回读实际写入值。
+            delay(4500)
+            val mode = withContext(Dispatchers.IO) {
+                runCatching { RootShell.currentMode() }.getOrDefault("")
+            }
+            val st = SmartLiveStatus.parse(withContext(Dispatchers.IO) {
+                runCatching { RootShell.readAutoStatus() }.getOrDefault("")
+            })
+            _applying.value = false
+            _surveyResult.value = SurveyApplyResult(
+                ok = true,
+                changes = applied?.changes.orEmpty(),
+                warnings = applied?.warnings.orEmpty(),
+                checks = buildSurveyChecks(applied, mode, st),
+            )
         }
+    }
+
+    /** 没有参数变化时只记录回答(不写配置), 让历史与「稍后再说」正确更新。 */
+    fun recordSurvey(answers: SurveyAnswers, warnings: List<String> = emptyList()) {
+        viewModelScope.launch {
+            val ctxApp = getApplication<Application>()
+            Prefs.setSmartSurvey(ctxApp, answers.toJson())
+            Prefs.appendSmartSurveyHistory(ctxApp, answers.toJson())
+            Prefs.setSmartSurveySnooze(ctxApp, 0L)
+            SmartSurveyStore.backup(ctxApp)
+            _surveyResult.value = SurveyApplyResult(
+                ok = true,
+                warnings = warnings,
+                checks = listOf(SurveyCheck("结果", 2, "现有参数已符合选择，本次没有改动。")),
+            )
+        }
+    }
+
+    /** 把「写盘成功」翻译成「是否真的生效」: 模式前提 → 状态时机 → 实际写入值。 */
+    private fun buildSurveyChecks(plan: SurveyPlan?, mode: String, st: SmartLiveStatus): List<SurveyCheck> {
+        val out = ArrayList<SurveyCheck>()
+        // 前提不满足时仍然写盘成功, 但绝不能再输出"频率一致"之类的成功结论。
+        var fsmUsable = true
+        val m = mode.trim().lowercase()
+        if (m.isBlank()) {
+            out += SurveyCheck("生效前提", 1, "没读到 mode.txt，无法确认当前模式。")
+            fsmUsable = false
+        } else if (m != "auto") {
+            out += SurveyCheck("生效前提", 1, "当前是「$mode」档：六状态上限只在智能模式(auto)下生效。")
+            fsmUsable = false
+        } else if (!_autoCfg.value.enable) {
+            out += SurveyCheck("生效前提", 1, "智能总开关已关闭：守护会把 auto 回退成均衡档，六状态上限不生效。")
+            fsmUsable = false
+        } else if (!_autoCfg.value.fsmEnable) {
+            out += SurveyCheck("生效前提", 1, "「主动调频」已关闭：守护只按学习结果整档切换，六状态上限暂不生效。")
+            fsmUsable = false
+        }
+        if (!st.valid) {
+            out += SurveyCheck("守护状态", 2, "没读到 auto_status，稍后可在监控页确认。")
+            return out
+        }
+        out += SurveyCheck("守护状态", 2, "当前 FSM=${st.fsm.ifBlank { "—" }}，学习 alpha=${if (st.alpha >= 0) st.alpha else "—"}。")
+        if (st.fsm.equals("gaming", true)) {
+            out += SurveyCheck("游戏态", 2, "当前是游戏态，频率由系统(风驰)接管，gaming 覆盖不会生效。")
+            fsmUsable = false
+        }
+        if (plan?.changes?.any { it.kind == "charge" } == true) {
+            // 事实性表述: 只说明差异在哪一个分支生效, 不把"正在充电"当"已生效"。
+            out += SurveyCheck(
+                "充电策略", 2,
+                if (st.charging) "配置已写入；差异在充电且亮屏、电池不烫、无夜间/低电覆盖时体现。"
+                else "充电相关改动会在插电后生效。",
+            )
+        }
+
+        val cpuChanges = plan?.changes?.filter { it.kind == "cpu_l" || it.kind == "cpu_b" }.orEmpty()
+        if (cpuChanges.isEmpty()) {
+            out += SurveyCheck("实际写入", 2, "本次没有 CPU 上限改动，无需核对频率。")
+            return out
+        }
+        val keys = cpuChanges.map { it.stateKey }.distinct()
+        val cnList = keys.joinToString("、") { SmartPolicyCfg.STATE_CN[it] ?: it }
+        if (!fsmUsable) {
+            out += SurveyCheck("实际写入", 1, "已跳过频率核对：上面的前提解决后这些上限才会生效。")
+            return out
+        }
+        if (!st.screenOn) {
+            out += SurveyCheck("实际写入", 2, "当前息屏: 守护会放慢刷新(最长 120s)，亮屏后可在监控页确认实际写入值。")
+            return out
+        }
+        val currentKey = keys.firstOrNull { it.equals(st.fsm, true) }
+        if (currentKey == null) {
+            out += SurveyCheck("生效时机", 2, "改动针对「$cnList」，当前处于「${st.fsm.ifBlank { "—" }}」，命中后生效。")
+            return out
+        }
+        val key = currentKey
+        val cn = SmartPolicyCfg.STATE_CN[key] ?: key
+        val ov = plan?.let { SmartPolicyCfg.parse(it.json).states[key] }
+        val expL = ov?.maxL?.takeIf { it in 10..100 }
+            ?.let { (it * _hwMaxL.value / 100 / 1000).toInt() } ?: -1
+        val expB = ov?.maxB?.takeIf { it in 10..100 }
+            ?.let { (it * _hwMaxB.value / 100 / 1000).toInt() } ?: -1
+        if (expL <= 0 && expB <= 0) {
+            out += SurveyCheck("实际写入", 2, "读不到本机 cpuinfo_max_freq，无法换算 MHz；百分比已写入。")
+            return out
+        }
+        var mismatch = false
+        var compared = 0
+        var missing = 0
+        if (expL > 0) {
+            if (st.cpuMaxLittle > 0) {
+                compared++
+                val tol = maxOf(30, expL * 3 / 100)
+                if (kotlin.math.abs(st.cpuMaxLittle - expL) > tol) {
+                    mismatch = true
+                    out += SurveyCheck("实际写入", 1,
+                        "小核守护上报 ${st.cpuMaxLittle}MHz，预期 ${expL}MHz：可能被分类封顶/热控再压。")
+                }
+            } else missing++
+        }
+        if (expB > 0) {
+            if (st.cpuMaxBig > 0) {
+                compared++
+                val tol = maxOf(30, expB * 3 / 100)
+                if (kotlin.math.abs(st.cpuMaxBig - expB) > tol) {
+                    mismatch = true
+                    out += SurveyCheck("实际写入", 1,
+                        "大核守护上报 ${st.cpuMaxBig}MHz，预期 ${expB}MHz：可能被分类封顶/热控再压。")
+                }
+            } else missing++
+        }
+        if (compared == 0) {
+            out += SurveyCheck("实际写入", 1, "守护没上报 cpu_max_*（旧模块或状态未刷新），无法确认实际写入。")
+            return out
+        }
+        if (missing > 0) {
+            out += SurveyCheck("实际写入", 2, "有 $missing 个簇没上报读数，只核对了能读到的部分。")
+        }
+        if (!mismatch) {
+            // 只列真正核对过的簇, 避免把未上报的 0 说成"与预期一致"。
+            val seen = buildList {
+                if (expL > 0 && st.cpuMaxLittle > 0) add("小核 ${st.cpuMaxLittle}MHz")
+                if (expB > 0 && st.cpuMaxBig > 0) add("大核 ${st.cpuMaxBig}MHz")
+            }
+            out += SurveyCheck("实际写入", 0, "「$cn」守护已上报 ${seen.joinToString("/")}，与预期一致。")
+        }
+        return out
     }
 
     fun clearSaveResult() { _saveResult.value = null }
     fun clearSurveyResult() { _surveyResult.value = null }
-
-    companion object {
-        /** 守护内置默认偏好: 风驰内核 hm(全名 hmbird)/scx; 都没有时守护自回退 walt(高通)/sugov_ext(天玑)。 */
-        const val GAMING_GOV_DEFAULT = "hm,hmbird,scx"
-    }
 }

@@ -15,12 +15,13 @@
 use std::ffi::c_void;
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
 
 // ── CPU 占用率差分状态(库内自持, 与 Kotlin 侧的差分状态互不干扰) ──
-// -1 表示尚未采到第一帧(首次调用只记录基线, 返回 -1)。
-static PREV_IDLE: AtomicI64 = AtomicI64::new(-1);
-static PREV_TOTAL: AtomicI64 = AtomicI64::new(-1);
+// (prev_idle, prev_total), -1 表示尚未采到第一帧(首次调用只记录基线, 返回 -1)。
+// 必须【整对】读写: 用两个 AtomicI64 时, 悬浮窗与大屏两条 ~1s 采样链并发调用会把
+// idle 来自这一帧、total 来自另一帧地配成一对, 差分出假的占用率(在 0% / 100% 之间乱跳)。
+static PREV: Mutex<(i64, i64)> = Mutex::new((-1, -1));
 
 /// 统一兜底包装: 闭包内任何 panic / None 都收敛为 -1, 保证不跨 FFI 传播。
 fn guard<F: FnOnce() -> Option<i32>>(f: F) -> i32 {
@@ -50,9 +51,13 @@ fn cpu_load_impl() -> Option<i32> {
     let idle = vals[3] + vals[4]; // idle + iowait
     let total: i64 = vals.iter().sum();
 
-    // 换入本次采样, 取回上一次的基线。
-    let prev_idle = PREV_IDLE.swap(idle, Ordering::SeqCst);
-    let prev_total = PREV_TOTAL.swap(total, Ordering::SeqCst);
+    // 换入本次采样, 取回上一次的基线(整对原子地换: 见 PREV 注释)。
+    let (prev_idle, prev_total) = {
+        let mut g = PREV.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = *g;
+        *g = (idle, total);
+        prev
+    };
 
     if prev_idle < 0 || prev_total < 0 || total <= prev_total {
         return None; // 首帧 / 计数回绕 / 时间片未推进

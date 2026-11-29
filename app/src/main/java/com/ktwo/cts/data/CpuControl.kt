@@ -127,7 +127,9 @@ data class CpuControlCfg(
 
     /** 把选中 model 的改动合并回原始 JSON;其余 model/字段原样保留。 */
     fun mergeProfileInto(raw: String, p: ProfileModel): String {
-        val o = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+        // 通篇检测 #14: 读到半截/非法 JSON 时不能造一份只剩当前画像的新文档写回去,
+        // 那会把整份出厂 config(10 个模型与全部调校)覆盖没。原样返回, 由调用方不写。
+        val o = runCatching { JSONObject(raw) }.getOrElse { return raw }
         val models = o.optJSONArray("models") ?: JSONArray().also { o.put("models", it) }
 
         var target: JSONObject? = null

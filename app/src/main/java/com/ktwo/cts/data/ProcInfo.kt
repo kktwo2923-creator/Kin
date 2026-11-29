@@ -64,7 +64,8 @@ object ProcInfo {
     fun listProcesses(): List<ProcFull> {
         if (!RootShell.isRooted()) return emptyList()
         val out = runCatching {
-            RootShell.exec(
+            // 同 ProcSampler: top 可能在高负载下挂起, 加超时避免拖死共享 su 会话。
+            RootShell.execTimed(6,
                 "top -b -n 1 -o PID,USER,RES,%CPU,S,CMDLINE -s 4 2>/dev/null | head -n 300"
             )
         }.getOrDefault("")

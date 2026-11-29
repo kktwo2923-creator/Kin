@@ -483,10 +483,13 @@ class LoadOverlayWindow(ctx: Context, accent: Int, alpha: Int, textSp: Float) :
         lastTick = t
         val s = t.snap
 
-        val cpu = (s?.cpuLoadPct ?: -1).coerceAtLeast(0)
+        // 与下面的 gpu 一致: 保留 -1(未知)。RingView.set 内部 coerceIn(0,100), 不会画出负弧;
+        // 颜色走 loadColor(<0)=灰, 用户能看出"没读到"而不是"0% 占用"。
+        val cpu = s?.cpuLoadPct ?: -1
         val topMhz = s?.clusters?.maxOfOrNull { it.mhz } ?: -1
         val cpuBelow = fmtMhz(topMhz)
-        val gpu = (s?.gpuLoadPct ?: -1).coerceAtLeast(0)
+        // 保留 -1 = 未知(不要 coerceAtLeast(0): 会把它显示成 0%, 与监控页的 "--" 打架)。
+        val gpu = s?.gpuLoadPct ?: -1
         val gpuBelow = fmtMhz(s?.gpuMhz ?: -1)
         // 电量环 = 剩余电量, 颜色按耗电程度(低电量红); 环心数字由 onShown 随弧滚动
         val batt = s?.battPct ?: -1
@@ -1040,8 +1043,8 @@ class FpsOverlayWindow(ctx: Context, accent: Int, alpha: Int, textSp: Float) :
 
     private fun fmtElapsed(sec: Int): String {
         val h = sec / 3600; val m = sec % 3600 / 60; val s = sec % 60
-        return if (h > 0) String.format("%02d:%02d:%02d", h, m, s)
-            else String.format("%02d:%02d", m, s)
+        return if (h > 0) String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+            else String.format(Locale.US, "%02d:%02d", m, s)
     }
 
     private fun setDotBreathing(on: Boolean) {
@@ -1403,9 +1406,11 @@ class ProcessOverlayWindow(ctx: Context, accent: Int, alpha: Int, textSp: Float)
     // 双击结束进程(root am force-stop) + 提示(Metric process_overlay_kill_requested)
     private fun killRow(i: Int) {
         val pkg = linePkgs.getOrNull(i) ?: return
+        // 进程名来自 /proc/<pid>/cmdline, 不可信: 只允许包名字符, 否则会被拼进 root shell(注入)。
+        if (pkg.isEmpty() || !pkg.all { it.isLetterOrDigit() || it == '.' || it == '_' }) return
         Thread {
             runCatching { com.ktwo.cts.root.RootShell.execSilent("am force-stop $pkg") }
-        }.start()
+        }.apply { isDaemon = true }.start()
         runCatching {
             android.widget.Toast.makeText(ctx, "已请求结束: $pkg", android.widget.Toast.LENGTH_SHORT).show()
         }

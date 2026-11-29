@@ -117,7 +117,9 @@ object KinDaemon {
                     // ── ① 文本分支(旧守护 / 未启用共享内存 / 无 fd)──
                     closeAncillary(ancillary)
                     ancillary = null
-                    hello.line?.let { parseLine(it)?.let { fr -> frame = fr } }
+                    // 握手行可能仍是守护的 "KIN1 shm=1" 应答(声明了 shm 但 fd 被 SELinux 拦下)。
+                    // 那不是指标帧, 当成帧会把一个只有 shm=1 的假帧留在 frame 里 3 秒(connected() 误报)。
+                    hello.line?.takeIf { !it.startsWith("KIN1") }?.let { parseLine(it)?.let { fr -> frame = fr } }
                     val br = BufferedReader(InputStreamReader(hello.stream))
                     while (true) {
                         val line = br.readLine() ?: break
@@ -187,8 +189,11 @@ object KinDaemon {
             if (!readFully(ins, bell, 8)) break             // 对端关闭
             var seq = 0L
             for (i in 0 until 8) seq = seq or ((bell[i].toLong() and 0xFF) shl (i * 8))   // LE
-            if (seq <= 0L) continue
-            val slot = SHM_HEADER + ((seq - 1).toInt() % SHM_SLOTS) * SHM_STRIDE
+            // 只排除 0: 序号是 8 字节小端, 超过 2^63 会变成负数, 用 `<= 0` 判断会让之后所有帧
+            // 被永久丢弃。槽位用 floorMod, 负序号也能落到 0..255(Java 的 % 对负数返回负)。
+            if (seq == 0L) continue
+            val slot = SHM_HEADER +
+                Math.floorMod(seq - 1, SHM_SLOTS.toLong()).toInt() * SHM_STRIDE
             // acquire 近似: 读前后各校验槽序号 == 门铃序号(256 槽 @1Hz 不会追尾, 双校验足够防撕裂)
             if (buf.getLong(slot) != seq) continue
             val size = buf.getInt(slot + 0x08)

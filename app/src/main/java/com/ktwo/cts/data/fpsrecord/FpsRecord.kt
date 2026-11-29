@@ -92,6 +92,25 @@ object FpsRecordStore {
     private fun dir(ctx: Context): File =
         File(ctx.filesDir, "fps_records").apply { if (!exists()) mkdirs() }
 
+    /**
+     * 同目录 tmp + rename 的原子替换: 直接 writeText 覆盖大 JSON 时若进程被杀(或写一半失败),
+     * 会留下半截文件, 列表里这条记录直接消失(load 解析失败返回 null)。rename 是原子的。
+     */
+    private fun writeAtomic(target: File, text: String): Boolean {
+        // 用绝对路径拼 tmp(避开 File(File?, String) 的可空父目录构造重载)。
+        val tmp = File(target.absolutePath + ".tmp")
+        val renamed = runCatching {
+            tmp.writeText(text)
+            tmp.renameTo(target)
+        }.getOrDefault(false)
+        if (renamed) return true
+        // rename 失败(个别 FUSE/过度受限目录)退回直写; 必须回报成败 —— 旧实现吞掉异常,
+        // 磁盘满/权限异常时 save() 仍然返回 true, 用户看到"保存成功"但记录并不存在。
+        val ok = runCatching { target.writeText(text) }.isSuccess
+        runCatching { tmp.delete() }
+        return ok
+    }
+
     private fun putMetaFields(o: JSONObject, s: FpsSession) {
         o.put("id", s.id)
         o.put("pkg", s.pkg)
@@ -162,8 +181,9 @@ object FpsRecordStore {
             }
             full.put("threads", th)
         }
-        File(d, "${s.id}.json").writeText(full.toString())
-        File(d, "${s.id}.meta.json").writeText(JSONObject().also { putMetaFields(it, s) }.toString())
+        if (!writeAtomic(File(d, "${s.id}.json"), full.toString())) return@runCatching false
+        if (!writeAtomic(File(d, "${s.id}.meta.json"),
+                         JSONObject().also { o -> putMetaFields(o, s) }.toString())) return@runCatching false
         true
     }.getOrDefault(false)
 

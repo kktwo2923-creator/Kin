@@ -18,9 +18,8 @@ object Prefs {
     private val NOTIFY_KEY       = booleanPreferencesKey("notify_enabled")
 
     // 智能调度(auto)是否开启。【底栏 tab 集的唯一可信来源】——
-    // 由 App 开关时写入 + 冷启动时 probeSmartOn（只看 mode.txt）同步一次。
-    // 不在 UI 热路径里反复读 root shell: shell 偶发失败会让判定在 true/false 间抖动,
-    // 导致 tab 集乱切、页面被弹回。
+    // 由 App 开关时写入 + 启动时从 root 探测一次同步。不在 UI 热路径里反复读 root shell:
+    // shell 偶发失败会让判定在 true/false 间抖动, 导致 tab 集乱切、页面被弹回。
     // 返回 null = 尚未写入(启动探测前), 此时调用方不应据此跳转。
     private val SMART_KEY = booleanPreferencesKey("smart_enabled")
     fun smartEnabledFlow(ctx: Context): Flow<Boolean?> =
@@ -215,12 +214,14 @@ object Prefs {
     // 电芯数:默认 1(单芯, voltage_now 即整包电压, 功率不翻倍)。双芯串联机型在「记录」首开矫正
     // 或「设置 → 重新矫正电池」里改为 2,届时 computeWatt 按整包电压判定是否 ×2。
     private val CELL_COUNT_KEY = intPreferencesKey("cell_count")
+    // 归一化到 1..4: 0/负数会让"按电芯数换算"的使用方算出无意义结果(历史上这里没有校验)。
+    private fun cellCountOf(v: Int?) = (v ?: 1).coerceIn(1, 4)
     fun cellCountFlow(ctx: Context): Flow<Int> =
-        ctx.dataStore.data.map { it[CELL_COUNT_KEY] ?: 1 }
+        ctx.dataStore.data.map { cellCountOf(it[CELL_COUNT_KEY]) }
     suspend fun cellCount(ctx: Context): Int =
-        ctx.dataStore.data.first()[CELL_COUNT_KEY] ?: 1
+        cellCountOf(ctx.dataStore.data.first()[CELL_COUNT_KEY])
     suspend fun setCellCount(ctx: Context, n: Int) {
-        ctx.dataStore.edit { it[CELL_COUNT_KEY] = n }
+        ctx.dataStore.edit { it[CELL_COUNT_KEY] = n.coerceIn(1, 4) }
     }
 
     // 电芯矫正标记:「记录」页首开时若为 false 则弹一次矫正对话框(确认单/双电芯)。选后置 true 不再打扰。
@@ -233,7 +234,7 @@ object Prefs {
     // 一次性矫正提交:同时写电芯数 + 置矫正完成(避免两次 edit)。
     suspend fun commitCellCalibration(ctx: Context, cells: Int) {
         ctx.dataStore.edit {
-            it[CELL_COUNT_KEY] = cells
+            it[CELL_COUNT_KEY] = cells.coerceIn(1, 4)
             it[CELL_CALIBRATED_KEY] = true
         }
     }
@@ -312,16 +313,6 @@ object Prefs {
         ctx.dataStore.edit { it[SMART_SURVEY_SNOOZE_KEY] = ts }
     }
 
-    // 开智能前的四档（powersave/balance/performance/fast）。关智能写回 mode.txt。
-    // 空 / 非四档 = 没有快照，调用方才用 balance。不要把 auto 记在这里。
-    private val PRE_SMART_MODE_KEY = stringPreferencesKey("pre_smart_mode")
-    suspend fun preSmartMode(ctx: Context): String? =
-        PerAppStar.fourOrNull(ctx.dataStore.data.first()[PRE_SMART_MODE_KEY])
-    suspend fun setPreSmartMode(ctx: Context, mode: String) {
-        val four = PerAppStar.fourOrNull(mode) ?: return
-        ctx.dataStore.edit { it[PRE_SMART_MODE_KEY] = four }
-    }
-
     // 智能调度首次开启时间(ms): 0 = 未记录。用于「运行满 24 小时后提示问卷」判据。
     private val SMART_ENABLED_SINCE_KEY = longPreferencesKey("smart_enabled_since")
     fun smartEnabledSinceFlow(ctx: Context): Flow<Long> =
@@ -341,7 +332,9 @@ object PrefsExt {
             val raw = p[BLACKLIST_KEY] ?: return@map emptySet()
             runCatching {
                 val arr = org.json.JSONArray(raw)
-                (0 until arr.length()).map { arr.getString(it) }.toSet()
+                // 逐元素容错: 之前用 arr.getString(i), 只要有一项不是字符串(手改/旧版本写坏),
+                // 整张黑名单都会被 getOrDefault(emptySet()) 吞掉。
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }.toSet()
             }.getOrDefault(emptySet())
         }
     suspend fun blacklist(ctx: Context): Set<String> =
@@ -351,7 +344,7 @@ object PrefsExt {
             val cur = (p[BLACKLIST_KEY]?.let {
                 runCatching { org.json.JSONArray(it) }.getOrNull()
             }) ?: org.json.JSONArray()
-            val list = (0 until cur.length()).map { cur.getString(it) }.toMutableSet()
+            val list = (0 until cur.length()).mapNotNull { i -> cur.optString(i).takeIf { it.isNotBlank() } }.toMutableSet()
             if (!list.add(pkg)) list.remove(pkg)
             val out = org.json.JSONArray()
             list.sorted().forEach { out.put(it) }

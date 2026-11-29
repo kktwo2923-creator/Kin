@@ -12,6 +12,8 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DeveloperMode
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DeveloperBoard
 import androidx.compose.material.icons.outlined.History
@@ -40,6 +42,8 @@ private data class FeatureItem(
     val desc: String,
     val locked: Boolean = false,
     val expands: Boolean = false,
+    /** 暂不开放: 置灰、不响应点击(区别于 locked 的"可点但引导解锁")。 */
+    val disabled: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -53,9 +57,8 @@ fun FeaturesScreen(
     onOpenCpu: () -> Unit = {},
     onOpenAutoMode: () -> Unit = {},
     onOpenSmartPolicy: () -> Unit = {},
-    onOpenFpsRecord: () -> Unit = {},
-    onOpenThreadAlloc: () -> Unit = {},
     onOpenColorOs: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val proUnlocked by Prefs.proUnlockedFlow(ctx).collectAsState(initial = false)
@@ -112,8 +115,8 @@ fun FeaturesScreen(
             )
 
             // —— 分组二: 设备监测 ——
-            // 帧率记录暂时下线(录制还没修好, 等以后再搞): 隐藏入口, 代码/路由保留。
-            // 进程管理器/内存详情入口按需求下线, 页面与路由保留。
+            // 入口策略(用户拍板 2026-11-04): 帧率记录移除; 进程管理器置灰「暂不开放」;
+            // 内存详情保留。页面与路由保留, 之后要恢复只需补一个 FeatureItem。
             FeatureGrid(
                 "设备监测",
                 listOf(
@@ -133,6 +136,17 @@ fun FeaturesScreen(
                         "充放电历史、功耗统计与续航估算",
                         onClick = onOpenRecords,
                     ),
+                    FeatureItem(
+                        Icons.Outlined.Memory, "进程管理器",
+                        "暂不开放: 实时进程列表/线程详情将在后续版本恢复",
+                        disabled = true,
+                        onClick = {},
+                    ),
+                    FeatureItem(
+                        Icons.Outlined.DeveloperMode, "内存详情",
+                        "各进程内存占用、PSS 排名与泄漏观察",
+                        onClick = onOpenMemory,
+                    ),
                 ),
             )
 
@@ -145,6 +159,12 @@ fun FeaturesScreen(
                         Icons.Outlined.Apps, "应用策略",
                         "为每个应用单独指定调度档位",
                         onClick = onOpenApps,
+                    ),
+                    FeatureItem(
+                        Icons.Outlined.AccountTree, "线程分配",
+                        "暂不开放: 按应用绑核/实时优先级将在后续版本恢复",
+                        disabled = true,
+                        onClick = {},
                     ),
                     FeatureItem(
                         Icons.Outlined.DeveloperBoard, "性能配置",
@@ -194,12 +214,13 @@ private fun FeatureGrid(title: String, items: List<FeatureItem>) {
  */
 @Composable
 private fun RowScope.FeatureTile(item: FeatureItem) {
-    val contentAlpha = if (item.locked) 0.6f else 1f
+    // disabled = 暂不开放: 内容 40% 透明度、点击禁用、标题旁「暂不开放」标签。
+    val contentAlpha = if (item.locked) 0.6f else if (item.disabled) 0.4f else 1f
     TonalCard(modifier = Modifier.weight(1f).fillMaxHeight()) {
         Column(
             Modifier
                 .fillMaxSize()
-                .clickable(onClick = item.onClick)
+                .clickable(enabled = !item.disabled, onClick = item.onClick)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -227,6 +248,13 @@ private fun RowScope.FeatureTile(item: FeatureItem) {
                 if (item.locked) {
                     Spacer(Modifier.width(6.dp))
                     ProBadge()
+                } else if (item.disabled) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "暂不开放",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             Text(

@@ -35,6 +35,9 @@ class MonitorOverlayService : Service() {
     private val rows = LinkedHashMap<String, TextView>()
     private var dp = 1f
     private var cellCount = 1
+    // 本服务专属的 SurfaceFlinger 翻页差分状态: 与悬浮窗管理器(FloatWindowService)的 ~1s 刷新循环
+    // 各自持有一份。共用一份时两循环相位接近的那一拍 dt<0.2 会判 -1, 帧率会周期性闪 "--"。
+    private val fpsFlipState = MetricReader.FpsFlipState()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,7 +60,7 @@ class MonitorOverlayService : Service() {
                     cellCount = runCatching { Prefs.cellCount(this@MonitorOverlayService) }.getOrDefault(cellCount)
                 }
                 tick++
-                val snap = runCatching { MetricReader.snapshot(cellCount) }.getOrNull()
+                val snap = runCatching { MetricReader.snapshot(cellCount, fpsFlipState) }.getOrNull()
                 if (snap != null) {
                     val texts = items.associateWith { format(it, snap) }
                     withContext(Dispatchers.Main) {
@@ -172,8 +175,10 @@ class MonitorOverlayService : Service() {
         "gpuload" -> "GPU " + (if (s.gpuLoadPct >= 0) "${s.gpuLoadPct}%" else "--")
         "temp"    -> (if (s.tempC >= 0) "${s.tempC}" else "—") + " ℃"
         "batt"    -> (if (s.battPct >= 0) "${s.battPct}" else "--") + " %"
-        "power"   -> String.format("%.1f W", s.watt)
-        "ram"     -> if (s.ramTotalGb > 0) String.format("RAM %.1f/%.0fG", s.ramUsedGb, s.ramTotalGb) else "RAM --"
+        // 与悬浮窗管理器同口径: 0.0 = 没读到(未知) → "--W"; 其余带符号显示(充电正/放电负)。
+        "power"   -> if (s.watt != 0.0 && s.watt.isFinite())
+            String.format(java.util.Locale.US, "%+.2fW", s.watt) else "--W"
+        "ram"     -> if (s.ramTotalGb > 0) String.format(java.util.Locale.US, "RAM %.1f/%.0fG", s.ramUsedGb, s.ramTotalGb) else "RAM --"
         else -> key
     }
 

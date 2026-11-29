@@ -28,6 +28,9 @@ data class AutoModeCfg(
     val enable: Boolean = true,
     val fsmEnable: Boolean = true,
     val coolLeanPerf: Boolean = false,
+    // 充电偏好(daemon Function.AutoMode.charge_lean): "saver"=充电时也省电(不把 alpha 压到 450);
+    // 空=默认(充电+亮屏+凉时朝均衡放, 更流畅)。保留字符串以便未来扩展其它取值。
+    val chargeLean: String = "",
     val learnRate: Int = 80,
     val tickSec: Int = 2,
     val drainHigh: Int = 14,
@@ -48,6 +51,9 @@ data class AutoModeCfg(
     val fsmSustainedExit: Int = 48,
     // Smart Battery Bias(ASB):手动把智能模式往省电推,直接加到有效 alpha。0=关,越大越省电、略掉跟手。仅影响智能档。
     val batteryBias: Int = 0,
+    // 卡顿补救灵敏度: PSI cpu some avg10(%) ≥ 此值触发 uclamp boost(0..100, daemon 默认 20)。
+    // 问卷把「日常卡不卡」同时映射到这里——上限只是天花板, 触发更早才会真的抬频。
+    val powerBoostJankPsi: Int = 20,
     // ── 系统优化 (ASB,移植自 AutoSystemBoost,与档位无关,所有模式生效) ──
     // 对应 daemon 的 Function.SysTune / BootTrim / BgTrim(详见 SysTweaks.hpp)。
     //  sysTuneEnable    每档 VM/网络/WiFi(power_save、txqueuelen)/TCP 调优(低风险,默认开)
@@ -103,6 +109,7 @@ data class AutoModeCfg(
                     enable            = a.boolOf("enable", d.enable),
                     fsmEnable         = a.boolOf("fsm_enable", d.fsmEnable),
                     coolLeanPerf      = a.optString("cool_lean").trim().equals("performance", true),
+                    chargeLean        = a.optString("charge_lean").trim().lowercase(),
                     learnRate         = a.intOf("learn_rate", d.learnRate),
                     tickSec           = a.intOf("tick_sec", d.tickSec),
                     drainHigh         = a.intOf("drain_high", d.drainHigh),
@@ -120,6 +127,7 @@ data class AutoModeCfg(
                     fsmSustainedEnter = a.intOf("fsm_sustained_enter", d.fsmSustainedEnter),
                     fsmSustainedExit  = a.intOf("fsm_sustained_exit", d.fsmSustainedExit),
                     batteryBias       = a.intOf("battery_bias", d.batteryBias),
+                    powerBoostJankPsi = a.intOf("power_boost_jank_psi", d.powerBoostJankPsi),
                     sysTuneEnable     = sysTune.boolOf("enable", d.sysTuneEnable),
                     bootTrimEnable    = bootTrim.boolOf("enable", d.bootTrimEnable),
                     bgTrimEnable      = bgTrim.boolOf("enable", d.bgTrimEnable),
@@ -149,6 +157,7 @@ data class AutoModeCfg(
         a.put("enable", enable.toString())
         a.put("fsm_enable", fsmEnable.toString())
         a.put("cool_lean", if (coolLeanPerf) "performance" else "")
+        a.put("charge_lean", if (chargeLean == "saver") "saver" else "")
         a.put("learn_rate", learnRate.coerceIn(1, 1000).toString())
         a.put("tick_sec", tickSec.coerceIn(2, 120).toString())
         a.put("drain_high", drainHigh.coerceIn(1, 100).toString())
@@ -166,6 +175,7 @@ data class AutoModeCfg(
         a.put("fsm_sustained_enter", enter.coerceIn(40, 100).toString())
         a.put("fsm_sustained_exit", exit.coerceIn(35, 99).toString())
         a.put("battery_bias", batteryBias.coerceIn(0, 300).toString())
+        a.put("power_boost_jank_psi", powerBoostJankPsi.coerceIn(0, 100).toString())
 
         // ── 系统优化 (ASB):写 Function.SysTune / BootTrim / BgTrim(与 AutoMode 同级) ──
         val sysTune = f.optJSONObject("SysTune") ?: JSONObject().also { f.put("SysTune", it) }
