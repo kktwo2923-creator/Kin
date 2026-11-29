@@ -100,7 +100,9 @@ object PowerHistory {
         val avg = if (curve.isNotEmpty()) curve.average() else 0.0
         return PowerSession(
             valid = true, charging = last.chg,
-            startTs = sess.first().ts, durationSec = last.ts - sess.first().ts,
+            startTs = sess.first().ts,
+            // 时钟回拨/样本乱序时 last.ts - first.ts 可能为负 → 续航估算会得出负时长。
+            durationSec = (last.ts - sess.first().ts).coerceAtLeast(0),
             level = last.level, voltageV = last.voltMv / 1000.0, tempC = last.tempDc / 10.0,
             curWatt = watt(last.curMa, last.voltMv, cellCount), avgWatt = avg,
             minWatt = curve.minOrNull() ?: 0.0, maxWatt = curve.maxOrNull() ?: 0.0,

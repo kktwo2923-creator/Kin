@@ -33,13 +33,6 @@ class MainActivity : ComponentActivity() {
             }
             // Thread-rule service is no longer started by the app.
         }
-        // 冷启动再对一次 mode.txt，避免没进过智能页时问卷仍读到过期的 Prefs.smartEnabled。
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                val on = RootShell.probeSmartOn() ?: return@runCatching
-                Prefs.setSmartEnabled(this@MainActivity, on)
-            }
-        }
         // 生成 pkg→App名字 映射给守护(让日志把包名显示成 App 名字); 枚举应用较重放 IO, 无 root 静默失败
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {

@@ -65,7 +65,7 @@ fun ProUnlockScreen(onBack: () -> Unit, onUnlocked: () -> Unit = {}) {
         if (busy) return
         msg = ""
         // 购卡页跟随注入的授权服务器(见 app/build.gradle.kts 的 ctsLicenseBase), 不写死域名。
-        val buyUrl = License.BASE_URL.trimEnd('/') + "/buy.html"
+        val buyUrl = License.BASE_URL.trimEnd('/') + "/"
         runCatching {
             ctx.startActivity(
                 android.content.Intent(android.content.Intent.ACTION_VIEW,

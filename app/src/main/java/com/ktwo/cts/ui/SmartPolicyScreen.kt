@@ -1,4 +1,5 @@
-// 智能策略页: 问答调优(5 题小问卷)+ FSM 六状态频率上限覆盖(fsm_policy), 写回 config.json 热重载。
+// 智能策略页: 问答调优(5 题 + 充电开关)+ FSM 六状态频率上限覆盖(fsm_policy), 写回覆盖层热重载。
+// 问卷先出「改动清单」确认, 应用后回读 auto_status 校验实际写入值(见 SurveyResultCard)。
 // 问卷把口语化的使用感受(卡不卡/在不在意发烫)翻译成调度参数; 六状态列表实时高亮当前命中状态。
 package com.ktwo.cts.ui
 
@@ -37,6 +38,7 @@ import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.data.SmartPolicyCfg
 import com.ktwo.cts.data.SmartSurvey
 import com.ktwo.cts.data.SurveyAnswers
+import com.ktwo.cts.data.SurveyPlan
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,14 +53,13 @@ fun SmartPolicyScreen(
     val ctx = LocalContext.current
     val editing by vm.editing.collectAsStateWithLifecycle()
     val catEditing by vm.catEditing.collectAsStateWithLifecycle()
-    val gamingGov by vm.gamingGov.collectAsStateWithLifecycle()
-    val fasEnable by vm.fasEnable.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
     val dirty by vm.dirty.collectAsStateWithLifecycle()
     val live by vm.live.collectAsStateWithLifecycle()
     val autoCfg by vm.autoCfg.collectAsStateWithLifecycle()
     val hwMaxL by vm.hwMaxL.collectAsStateWithLifecycle()
     val hwMaxB by vm.hwMaxB.collectAsStateWithLifecycle()
+    val applying by vm.applying.collectAsStateWithLifecycle()
 
     val surveyJson by Prefs.smartSurveyFlow(ctx).collectAsState(initial = "")
     val historyJson by Prefs.smartSurveyHistoryFlow(ctx).collectAsState(initial = "[]")
@@ -68,6 +69,14 @@ fun SmartPolicyScreen(
     // 防止用户关掉问卷后一转屏又被强行弹回来。
     var showSurvey by rememberSaveable { mutableStateOf(false) }
     var surveyAutoOpened by rememberSaveable { mutableStateOf(false) }
+    // 应用前确认页(改动清单)与最近一次应用结果(结果卡)。
+    // rememberSaveable: 转屏/进程重建不丢(通篇检测 #23)——问卷弹窗与改动清单一起保留。
+    var pendingPlanJson by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingAnswersJson by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastSurveyResultJson by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingPlan = remember(pendingPlanJson) { SurveyPlan.fromBundle(pendingPlanJson) }
+    val pendingAnswers = remember(pendingAnswersJson) { pendingAnswersJson?.let { SurveyAnswers.parse(it) } }
+    val lastSurveyResult = remember(lastSurveyResultJson) { SurveyApplyResult.fromBundle(lastSurveyResultJson) }
     // openSurvey=true(从提示弹窗跳来)时自动拉起问卷, 只消费一次。
     LaunchedEffect(Unit) {
         if (openSurvey && !surveyAutoOpened) {
@@ -92,11 +101,17 @@ fun SmartPolicyScreen(
         vm.surveyResult.collect { r ->
             if (r != null) {
                 vm.clearSurveyResult()
+                lastSurveyResultJson = if (r.ok) r.toBundle() else null
                 // 写成功才关问卷; 失败保留弹窗与已选答案, 用户修好 Root 后可直接重试。
-                if (r) showSurvey = false
+                if (r.ok) {
+                    showSurvey = false
+                    pendingPlanJson = null
+                    pendingAnswersJson = null
+                }
                 snackbar.showSnackbar(
-                    if (r) "已按回答调整智能调度"
-                    else "写入失败,请检查 Root 权限"
+                    r.message.ifBlank {
+                        if (r.ok) "已按回答调整智能调度" else "写入失败,请检查 Root 权限"
+                    }
                 )
             }
         }
@@ -147,6 +162,11 @@ fun SmartPolicyScreen(
         ) {
             // ── 问答调优 ──
             SpSection("问答调优") {
+                // 应用结果卡: 改动清单 + 是否真的生效(回读 auto_status)。
+                lastSurveyResult?.let { r ->
+                    SurveyResultCard(r) { lastSurveyResultJson = null }
+                    HorizontalDivider()
+                }
                 if (latest != null) {
                     SpAnswerRow(
                         "睡眠时间",
@@ -172,7 +192,7 @@ fun SmartPolicyScreen(
                     }
                 } else {
                     Text(
-                        "回答几个小问题(睡眠时间、省电偏好、日常/游戏卡不卡、在不在意发烫)," +
+                        "回答几个小问题(睡眠时间、省电偏好、日常/游戏卡不卡、在不在意发烫、充电习惯)," +
                             "智能调度会按你的习惯把不同负载下的频率上限调得更合适。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -236,6 +256,16 @@ fun SmartPolicyScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // 守护端在 fsm_enable=false 时不跑六状态机, 只按学习 alpha 在三档间整档切换,
+                // 这段状态上限不会生效 —— 不提示的话用户会以为"设了没用"。
+                if (!autoCfg.fsmEnable) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "「主动调频」已关闭: 守护只按学习结果在 省电/均衡/性能 间整档切换, 下面的状态上限暂不生效。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
                 var expandedState by remember { mutableStateOf<String?>(null) }
                 SmartPolicyCfg.STATE_ORDER.forEachIndexed { idx, key ->
                     HorizontalDivider()
@@ -307,42 +337,6 @@ fun SmartPolicyScreen(
                 }
             }
 
-            // ── 游戏调度(风驰内核调速器 / FAS 帧感知, 二者按应用互斥) ──
-            SpSection("游戏调度") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("游戏切换风驰调速器", fontWeight = FontWeight.Medium)
-                        Text(
-                            "进入「游戏」状态自动把 CPU 调速器切到 hmbird/scx; " +
-                                "本机没有时高通回退 walt、天玑回退 sugov_ext。离开游戏自动还原默认。" +
-                                "仅对应用策略为「风驰游戏」的应用生效。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = gamingGov.isNotBlank(),
-                        onCheckedChange = { on ->
-                            vm.setGamingGov(if (on) SmartPolicyVm.GAMING_GOV_DEFAULT else "")
-                        },
-                    )
-                }
-                HorizontalDivider()
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("FAS 帧感知调频", fontWeight = FontWeight.Medium)
-                        Text(
-                            "游戏中按实际帧率闭环调频: 帧稳时降频省电, 掉帧立刻放开追帧。" +
-                                "与风驰按应用互斥 —— 风驰调速器真在位的「风驰游戏」不走 FAS, 其它游戏用 FAS; " +
-                                "风驰开关关闭或本机没有 hmbird/scx 时, 所有游戏都由 FAS 接管。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = fasEnable, onCheckedChange = vm::setFasEnable)
-                }
-            }
-
             Spacer(Modifier.height(96.dp))
         }
     }
@@ -364,6 +358,7 @@ fun SmartPolicyScreen(
             live = live,
             autoCfg = autoCfg,
             editing = editing,
+            applying = applying,
             hwMaxL = hwMaxL,
             hwMaxB = hwMaxB,
             onDismiss = { showSurvey = false },
@@ -371,11 +366,116 @@ fun SmartPolicyScreen(
                 if (!proUnlocked) {
                     onNeedPro()
                 } else {
-                    // 不在这里关弹窗: 等 surveyResult=true 再关, 写失败时答案不丢。
-                    vm.applySurvey(answers)
+                    // 先算"将要改什么"给用户确认; 没有可改项就直接说明, 不写盘。
+                    val plan = vm.previewSurvey(answers)
+                    when {
+                        // 未加载到配置: 交给 apply 报错(不写盘)。
+                        plan == null -> vm.applySurvey(answers)
+                        // 没有可改项: 只记录回答, 不碰配置(避免把游戏接管规范化等隐式变化写进去)。
+                        plan.changes.isEmpty() -> vm.recordSurvey(answers, plan.warnings)
+                        else -> {
+                            pendingPlanJson = plan.toBundle()
+                            pendingAnswersJson = answers.toJson()
+                        }
+                    }
                 }
             },
         )
+    }
+
+    // 应用前确认: 列出每一项的改前→改后, 用户点「确认应用」才写盘。
+    pendingPlan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { pendingPlanJson = null; pendingAnswersJson = null },
+            title = { Text("将要改动 ${plan.changes.size} 项") },
+            text = {
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (!autoCfg.enable || !autoCfg.fsmEnable) {
+                        Text(
+                            if (!autoCfg.enable) "注意：智能调度总开关未开启，应用后不会生效。"
+                            else "注意：「主动调频」未开启，六状态上限暂不生效。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    plan.changes.forEach { c ->
+                        Text(
+                            "${c.label}: ${c.from} → ${c.to}" + if (c.delta.isNotBlank() && c.delta != "—") "  (${c.delta})" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    plan.warnings.forEach { w ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(w, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "回答是叠加的: 连续两次「想更省电」会再降一档; 想回退可在状态列表点「恢复智能」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !applying,
+                    onClick = {
+                        val a = pendingAnswers
+                        val p = pendingPlan
+                        pendingPlanJson = null
+                        pendingAnswersJson = null
+                        if (a != null) vm.applySurvey(a, p)
+                    },
+                ) { Text(if (applying) "应用中…" else "确认应用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPlanJson = null; pendingAnswersJson = null }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** 应用结果卡: 改动清单 + 回读校验; 不阻塞页面其它操作。 */
+@Composable
+private fun SurveyResultCard(r: SurveyApplyResult, onDismiss: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("本次回答的结果", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = onDismiss) { Text("知道了") }
+        }
+        if (r.changes.isEmpty()) {
+            Text("没有参数变化。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            r.changes.forEach { c ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Text(c.label, Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "${c.from} → ${c.to}" + if (c.delta.isNotBlank() && c.delta != "—") "  (${c.delta})" else "",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        r.warnings.forEach { w ->
+            Text(w, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+        }
+        r.checks.forEach { c ->
+            val color = when (c.status) {
+                0 -> MaterialTheme.colorScheme.primary
+                1 -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val mark = when (c.status) { 0 -> "✓"; 1 -> "!"; else -> "·" }
+            Text("$mark ${c.label}: ${c.detail}", style = MaterialTheme.typography.bodySmall, color = color)
+        }
     }
 }
 
@@ -692,6 +792,7 @@ private fun SurveySheet(
     editing: Map<String, FsmStateOverride>,
     hwMaxL: Long,
     hwMaxB: Long,
+    applying: Boolean,
     onDismiss: () -> Unit,
     onDone: (SurveyAnswers) -> Unit,
 ) {
@@ -715,6 +816,8 @@ private fun SurveySheet(
     var dailyLag by rememberSaveable { mutableStateOf("keep") }
     var heavyLag by rememberSaveable { mutableStateOf("keep") }
     var heat by rememberSaveable { mutableStateOf("keep") }
+    // 充电时也省电: 与"智能调度"页共用 charge_lean 键。
+    var chargeSaver by rememberSaveable { mutableStateOf(autoCfg.chargeLean == "saver") }
 
     // 某状态当前生效的 CPU 上限描述(覆盖优先, 否则智能曲线换算)。
     // alpha 兜底 500 与 VM 构造 SurveyContext 的口径一致: 展示基线 = 应用基线。
@@ -784,16 +887,30 @@ private fun SurveySheet(
                         SpSlider("起床", "早上几点起", sleepEnd, 0, 23, unit = "时") { sleepEnd = it; nightTouched = true }
                     }
                 }
-                1 -> SurveyChips(
-                    "现在的省电/流畅平衡合适吗?",
-                    when {
-                        !live.valid || live.alpha < 0 -> "暂无学习数据"
-                        live.alpha > 650 -> "目前整体偏省电(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
-                        live.alpha < 350 -> "目前整体偏流畅(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
-                        else -> "目前整体均衡(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
-                    },
-                    SmartSurvey.POWER_PREF_OPTIONS, powerPref,
-                ) { powerPref = it }
+                1 -> {
+                    SurveyChips(
+                        "现在的省电/流畅平衡合适吗?",
+                        when {
+                            !live.valid || live.alpha < 0 -> "暂无学习数据"
+                            live.alpha > 650 -> "目前整体偏省电(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
+                            live.alpha < 350 -> "目前整体偏流畅(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
+                            else -> "目前整体均衡(省电倾向 ${StatusText.number(live.alpha)}‰, 手动偏移 ${autoCfg.batteryBias})"
+                        },
+                        SmartSurvey.POWER_PREF_OPTIONS, powerPref,
+                    ) { powerPref = it }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("充电时也省电", fontWeight = FontWeight.Medium)
+                            Text(
+                                "默认充电时会为了流畅把省电策略收一收; 开启后充电也保持省电",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = chargeSaver, onCheckedChange = { chargeSaver = it })
+                    }
+                }
                 2 -> SurveyChips(
                     "日常滑动/刷视频卡不卡?",
                     "当前上限: 轻度 ${effCpu(SmartPolicyCfg.LIGHT_IDLE, 1)} · 中度 ${effCpu(SmartPolicyCfg.MODERATE, 2)}",
@@ -817,6 +934,7 @@ private fun SurveySheet(
                     modifier = Modifier.weight(1f),
                 ) { Text("上一题") }
                 Button(
+                    enabled = !applying,
                     onClick = {
                         if (step < 4) step++
                         else onDone(
@@ -829,6 +947,7 @@ private fun SurveySheet(
                                 dailyLag = dailyLag,
                                 heavyLag = heavyLag,
                                 heat = heat,
+                                chargeSaver = chargeSaver,
                                 ts = System.currentTimeMillis(),
                             )
                         )
@@ -883,6 +1002,7 @@ private fun surveySummary(a: SurveyAnswers): String = listOf(
     "日常:${SmartSurvey.optionLabel(SmartSurvey.DAILY_LAG_OPTIONS, a.dailyLag)}",
     "重度:${SmartSurvey.optionLabel(SmartSurvey.HEAVY_LAG_OPTIONS, a.heavyLag)}",
     "发烫:${SmartSurvey.optionLabel(SmartSurvey.HEAT_OPTIONS, a.heat)}",
+    if (a.chargeSaver) "充电:也省电" else "充电:默认",
 ).joinToString(" · ")
 
 /** 解析历史 JSON 数组 -> 最新在前。 */

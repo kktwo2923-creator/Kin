@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.ktwo.cts.data.Mode
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.root.RootShell
@@ -28,7 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // 日志页默认显示的常用文件;其余靠「设置 → 更多日志」开启后展示。
-private val DEFAULT_LOG_FILES = setOf("log.txt", "mode.txt", "topapp.txt")
+private val DEFAULT_LOG_FILES = setOf("log.txt")  // mode/topapp 是功能文件, 已被 RootShell 屏蔽
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -80,16 +81,21 @@ fun LogScreen() {
     }
 
     suspend fun loadLines() {
-        val path = selected ?: run { lines = emptyList(); return }
+        val path = selected ?: run { lines = emptyList(); loading = false; return }
         loading = true
-        lines = withContext(Dispatchers.IO) { RootShell.readLogTail(path) }
-        loading = false
+        try {
+            lines = withContext(Dispatchers.IO) { RootShell.readLogTail(path) }
+        } finally {
+            // 协程被取消(快速切换文件/离开页面)时也必须复位, 否则界面永远停在加载圈。
+            loading = false
+        }
     }
 
     LaunchedEffect(Unit) { loadFiles() }
     LaunchedEffect(moreLogs) { loadFiles() }   // 切换「更多日志」后刷新文件列表
     LaunchedEffect(selected) { loadLines() }
     LaunchedEffect(selected) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
         while (true) {
             kotlinx.coroutines.delay(2000)
             val path = selected
@@ -99,6 +105,7 @@ fun LogScreen() {
             } else {
                 loadFiles()
             }
+        }
         }
     }
     LaunchedEffect(lines.size) {

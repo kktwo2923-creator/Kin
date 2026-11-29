@@ -41,7 +41,8 @@ This repo is the client only: server addresses are injected at build time (see [
 - **App**: official builds are distributed by the maintainer through their own channel (with Pro activation and online updates).
 - **Daemon module**: see [Kin-Daemon](https://github.com/kktwo2923-creator/Kin-Daemon); build & packaging instructions live in its README.
 
-> ⚠️ **A build made straight from source uses placeholder endpoints**: Pro activation, online payment and update checks will not work, while scheduling, monitoring and per-app profiles are fully functional. To enable them, host your own backend and point the build at it with the parameters below.
+> ⚠️ **A build made straight from source** defaults `ctsLicenseBase` / `ctsUpdateBase` to `https://ktwo.top:8443` (same as `app/build.gradle.kts`);
+> override with `-PctsLicenseBase=` / `-PctsUpdateBase=` and other `-P` properties. `ctsApiKey` remains a placeholder — without a real key, Pro activation and online payment will not work, while scheduling, monitoring and per-app profiles are fully functional.
 
 ## Features
 
@@ -90,22 +91,25 @@ export ANDROID_NDK=/path/to/ndk
 
 ### Private deployment parameters
 
-License endpoints and API keys are **not hardcoded** — they default to placeholders. The update server defaults to `https://ktwo.top:8443`. Values are injected at build time
-(or put into `~/.gradle/gradle.properties`, which never ships with the repo):
+Endpoints and keys are **not hardcoded**. Gradle defaults for `ctsLicenseBase` / `ctsUpdateBase`
+are both `https://ktwo.top:8443` (same as `app/build.gradle.kts`). Override at build time with
+`-PctsLicenseBase=` / `-PctsUpdateBase=` and other `-P` properties (or put them into
+`~/.gradle/gradle.properties`, which never ships with the repo):
 
 ```bash
+# Real defaults (the two Base lines may be omitted — same effect)
 ./gradlew :app:assembleRelease \
-  -PctsLicenseBase=https://your-license-server \
+  -PctsLicenseBase=https://ktwo.top:8443 \
   -PctsApiKey=APPVERIFY_your_key \
-  -PctsUpdateBase=https://your-update-server \
+  -PctsUpdateBase=https://ktwo.top:8443 \
   -PctsModuleUrl=https://your-download-url
 ```
 
 | Parameter | Purpose | Default |
 |---|---|---|
-| `ctsLicenseBase` | Licensing / payment server | `https://license.example.com` |
+| `ctsLicenseBase` | Licensing / payment server | `https://ktwo.top:8443` (override with `-PctsLicenseBase=`) |
 | `ctsApiKey` | Client API key | `APPVERIFY_REPLACE_ME` |
-| `ctsUpdateBase` | Update server | `https://ktwo.top:8443` |
+| `ctsUpdateBase` | Update server | `https://ktwo.top:8443` (override with `-PctsUpdateBase=`) |
 | `ctsModuleUrl` | Module download URL | this repo's Releases |
 
 If the licensing server is plain HTTP, the build automatically permits cleartext traffic (HTTPS does not).

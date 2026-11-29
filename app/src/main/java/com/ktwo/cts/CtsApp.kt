@@ -23,13 +23,6 @@ class CtsApp : Application() {
                 runCatching { com.ktwo.cts.root.RootShell.detectSoc() }
                 // AI/ 子目录迁移: 老版本运行数据在 CTS_DIR 根目录, 统一搬进 AI/, 早于任何 perapp 读取
                 runCatching { com.ktwo.cts.root.RootShell.migrateAiDirIfNeeded() }
-                // 冷启动把 Prefs.smartEnabled 对齐 mode.txt。读不到文件就保持原值，不把开关猜成关。
-                runCatching {
-                    val on = com.ktwo.cts.root.RootShell.probeSmartOn() ?: return@runCatching
-                    kotlinx.coroutines.runBlocking {
-                        com.ktwo.cts.data.Prefs.setSmartEnabled(this@CtsApp, on)
-                    }
-                }
                 // 自动 root 授权无障碍前台推送: 未启用则用 root 写 secure settings 开启, 省去手动去系统设置。
                 runCatching {
                     if (com.ktwo.cts.root.RootShell.isRooted()
@@ -49,15 +42,19 @@ class CtsApp : Application() {
     private fun installCrashLogger() {
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            // 崩溃路径上同步落盘(尤其 su 会话会卡授权窗/超时乃至 ANR)会阻塞崩溃线程甚至二次崩溃;
-            // 改为 daemon 线程异步写, 异常路径不阻塞。
+            // 崩溃路径上同步新建 su 会话会卡授权窗/超时乃至 ANR, 所以 /sdcard 那份仍走后台线程;
+            // 但也不能全靠异步: 下面紧接着交给系统默认处理器会立刻杀进程, daemon 线程往往还没被调度,
+            // 日志就永久丢了。折中 —— 先在崩溃线程同步写一份 App 私有目录(纯本地 append, 无 IPC/root),
+            // 再异步补一份到 /sdcard(供日志页与 root 视角查看)。
+            val sw = java.io.StringWriter()
+            runCatching { e.printStackTrace(java.io.PrintWriter(sw)) }
+            val ts = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                .format(java.util.Date())
+            val text = "==== APP CRASH $ts thread=${t.name} ====\n$sw\n"
+            runCatching { java.io.File(filesDir, "app_crash.log").appendText(text) }
+
             Thread {
                 runCatching {
-                    val sw = java.io.StringWriter()
-                    e.printStackTrace(java.io.PrintWriter(sw))
-                    val ts = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
-                        .format(java.util.Date())
-                    val text = "==== APP CRASH $ts thread=${t.name} ====\n$sw\n"
                     // 崩溃线程同步新建 su 会话会卡授权窗/超时乃至 ANR;只复用已存活的 shell。
                     val shell = Shell.getCachedShell()
                     if (shell != null && shell.isAlive) {
@@ -68,8 +65,6 @@ class CtsApp : Application() {
                             "mkdir -p /sdcard/Android/Kin; " +
                                 "echo '$b64' | base64 -d >> /sdcard/Android/Kin/app_crash.log",
                         ).exec()
-                    } else {
-                        java.io.File(filesDir, "app_crash.log").appendText(text)
                     }
                 }
             }.apply { isDaemon = true }.start()

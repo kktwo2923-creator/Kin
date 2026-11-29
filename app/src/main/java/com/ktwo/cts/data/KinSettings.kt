@@ -46,6 +46,9 @@ object KinSettings {
     /** config ⊕ settings 合并视图(settings 逐键深覆盖 Function 段)。任一文件坏了都尽力返回可用视图。只读展示用。 */
     fun merged(): String {
         val cfgRaw = runCatching { RootShell.readConfigRaw() }.getOrDefault("")
+        // 读不到 config 时返回空串而不是 "{}": 调用方(AutoModeVm/SmartPolicyVm)用 isBlank()
+        // 判定"没读到"以阻止把默认值写回覆盖层。返回 "{}" 会让那个判定永远为假。
+        if (cfgRaw.isBlank()) return ""
         val setRaw = runCatching { RootShell.readSettingsRaw() }.getOrDefault("")
         val cfg = runCatching { JSONObject(cfgRaw) }.getOrElse { JSONObject() }
         val set = runCatching { JSONObject(setRaw) }.getOrNull() ?: return cfg.toStableString()

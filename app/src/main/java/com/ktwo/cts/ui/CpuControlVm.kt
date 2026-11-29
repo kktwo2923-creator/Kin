@@ -297,12 +297,14 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // JSONObject 操作 / Shell 调用均可能抛;兜底避免 viewModelScope 里未捕获异常闪退。
             val ok = runCatching {
-                val merged = withContext(Dispatchers.IO) {
-                    // 重新读最新 JSON 防止 daemon 期间改过
-                    val raw = RootShell.readConfigRaw().ifBlank { _cfg.value.rawJson }
-                    _cfg.value.mergeProfileInto(raw, p)
+                // 先把输入读出来, 再判合并结果是否真的产生新文档: mergeProfileInto
+                // 遇到坏 JSON 会原样返回, 这种"原样返回"不能当成功写回(通篇检测 #14)。
+                val input = withContext(Dispatchers.IO) {
+                    RootShell.readConfigRaw().ifBlank { _cfg.value.rawJson }
                 }
-                val written = withContext(Dispatchers.IO) { RootShell.writeConfigRaw(merged) }
+                val merged = _cfg.value.mergeProfileInto(input, p)
+                val valid = merged != input && _cfg.value.profiles.isNotEmpty()
+                val written = valid && withContext(Dispatchers.IO) { RootShell.writeConfigRaw(merged) }
                 if (written) {
                     // 备份到 App 私有目录;模块开机脚本会用默认 config 覆盖 sdcard,
                     // BootReceiver 开机后用此备份恢复用户配置。

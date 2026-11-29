@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -30,22 +31,33 @@ fun HomeScreen() {
     val scope = rememberCoroutineScope()
 
     val enabled by Prefs.enabledFlow(ctx).collectAsState(initial = true)
+    var globalMode by remember { mutableStateOf("balance") }
     var moduleInstalled by remember { mutableStateOf(true) }
     var isRoot by remember { mutableStateOf(true) }
-    var modeFile by remember { mutableStateOf<String?>(null) }
+    var currentMode by remember { mutableStateOf("") }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         val boot = withContext(Dispatchers.IO) {
             val root = RootShell.isRooted()
-            Triple(root, root && RootShell.moduleInstalled(), RootShell.readModeFile())
+            HomeBoot(
+                root = root,
+                module = root && RootShell.moduleInstalled(),
+                global = RootShell.readGlobalMode(),
+                current = RootShell.currentMode(),
+            )
         }
-        isRoot = boot.first
-        moduleInstalled = boot.second
-        modeFile = boot.third
-        while (isActive) {
-            delay(2500)
-            val file = withContext(Dispatchers.IO) { RootShell.readModeFile() }
-            if (file != modeFile) modeFile = file
+        isRoot = boot.root
+        moduleInstalled = boot.module
+        globalMode = boot.global
+        currentMode = boot.current
+        // 息屏/离开前台时暂停 root 轮询(通篇检测 #21), 回到 STARTED 自动继续。
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (isActive) {
+                delay(2500)
+                val m = withContext(Dispatchers.IO) { RootShell.currentMode() }
+                if (m != currentMode) currentMode = m
+            }
         }
     }
 
@@ -76,15 +88,15 @@ fun HomeScreen() {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 当前模式与全局模式都只认 mode.txt，不读 coreturbo_powermode / perapp `*`。
-            val shown = HomeModeDisplay.fromModeFile(modeFile)
+            // 读不到当前模式时回退显示全局模式
+            val shownMode = Mode.fromKey(currentMode.ifEmpty { globalMode })
             StatusHeroCard(
                 showMascot = com.ktwo.cts.ui.theme.LocalSnowTheme.current,
                 working = working,
                 icon = if (working) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
                 title = if (working) "接管中" else "未接管",
                 subtitle = if (working)
-                    "当前 ${shown.current} · 自动切换"
+                    "当前 ${shownMode.label} · 自动切换"
                 else if (!isRoot)
                     "未授予 Root · 无法接管"
                 else if (!moduleInstalled)
@@ -132,7 +144,7 @@ fun HomeScreen() {
             InfoCard(
                 title = "调度状态",
                 rows = listOf(
-                    "全局模式" to shown.global,
+                    "全局模式" to Mode.fromKey(globalMode).label,
                     "后台服务" to if (enabled) "运行中" else "已停止",
                     "接管入口" to "/data/powercfg.sh <mode>",
                 )
@@ -192,3 +204,10 @@ private fun ModeButton(
         }
     }
 }
+
+private data class HomeBoot(
+    val root: Boolean,
+    val module: Boolean,
+    val global: String,
+    val current: String,
+)

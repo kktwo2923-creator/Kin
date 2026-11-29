@@ -15,12 +15,19 @@ import androidx.core.content.FileProvider
 import com.ktwo.cts.BuildConfig
 import com.ktwo.cts.root.RootShell
 import com.topjohnwu.superuser.Shell
+import android.util.Base64
+import org.json.JSONArray
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 /**
  * App / Kin(Kinetic 二进制) / 模块(Magisk zip) 三通道版本检查 + 下载 + 安装。
@@ -55,6 +62,8 @@ object UpdateChecker {
         val downloadUrl: String,
         val size: Long,
         val forceUpdate: Boolean,
+        /** 服务端下发的资产 SHA-256(十六进制小写);空 = 服务端未提供,跳过内容校验。 */
+        val sha256: String = "",
     )
 
     data class CheckResult(
@@ -66,11 +75,75 @@ object UpdateChecker {
             get() = appUpdate != null || kinUpdate != null || moduleUpdate != null
     }
 
-    /** 取完整下载 URL(相对路径拼 UPDATE_BASE_URL;绝对路径原样返回)。 */
+    /** 取完整下载 URL(相对路径拼 UPDATE_BASE_URL;绝对路径只收 https,http 一律拒绝)。 */
     private fun fullUrl(u: String): String = when {
-        u.startsWith("http://") || u.startsWith("https://") -> u
+        u.startsWith("https://") -> u
+        // 通篇检测 #5: 服务端若下发明文 http, 不能静默降级; 返回空让调用方按失败处理。
+        u.startsWith("http://") -> {
+            Log.w(TAG, "拒绝非 HTTPS 下载地址: $u"); ""
+        }
         u.startsWith("/") -> UPDATE_BASE_URL + u
         else -> UPDATE_BASE_URL + "/" + u
+    }
+
+    /** 更新清单 ECDSA 验签(kin-v2.key, 公钥编译期钉住);公钥未配置时按 Integrity 同策略跳过并记日志。 */
+    private fun verifyManifestSig(data: JSONObject, sigB64: String): Boolean {
+        if (BuildConfig.UPDATE_PUBKEY.isBlank()) {
+            Log.w(TAG, "未配置 UPDATE_PUBKEY, 清单验签跳过(仅 sha256 内容校验生效)")
+            return true
+        }
+        return runCatching {
+            val pub = KeyFactory.getInstance("EC")
+                .generatePublic(X509EncodedKeySpec(hexBytes(BuildConfig.UPDATE_PUBKEY)))
+            val sg = Signature.getInstance("SHA256withECDSA")
+            sg.initVerify(pub)
+            sg.update(canonicalJson(data).toByteArray(Charsets.UTF_8))
+            sg.verify(Base64.decode(sigB64, Base64.DEFAULT))
+        }.getOrElse {
+            Log.w(TAG, "manifest 验签异常", it); false
+        }
+    }
+
+    private fun hexBytes(hex: String): ByteArray {
+        val h = hex.replace(":", "").replace(" ", "")
+        return ByteArray(h.length / 2) { h.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    }
+
+    /** 与 build_pack.py 的 json.dumps(sort_keys=True, separators=(',',':')) 完全一致的规范化序列化。 */
+    private fun canonicalJson(o: Any?): String = when (o) {
+        is JSONObject -> o.keys().asSequence().sorted().joinToString(",", "{", "}") { k ->
+            "\"" + k + "\":" + canonicalJson(o.opt(k))
+        }
+        is JSONArray -> (0 until o.length()).joinToString(",", "[", "]") { canonicalJson(o[it]) }
+        is Boolean -> o.toString()
+        is Int, is Long -> o.toString()
+        is Double -> if (o == Math.floor(o) && !o.isInfinite()) o.toLong().toString() else o.toString()
+        is String -> "\"" + o.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        else -> "null"
+    }
+
+    /** 算文件 SHA-256(小写 hex);失败返回 null。 */
+    private fun sha256OfFile(f: File): String? = runCatching {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().buffered().use { ins ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
+    /** 与 [info] 的 sha256 不符时删除文件并返回 false(仅当服务端提供了 sha256 才校验)。 */
+    private fun verifyAsset(info: VersionInfo, f: File, what: String): Boolean {
+        if (info.sha256.isBlank()) return true
+        val got = sha256OfFile(f)
+        if (got != null && got.equals(info.sha256, ignoreCase = true)) return true
+        runCatching { f.delete() }
+        Log.w(TAG, "$what sha256 校验失败: 期望=${info.sha256} 实际=$got")
+        return false
     }
 
     /** 查询服务器版本信息,返回有更新的组件(没有更新的返回 null)。 */
@@ -87,6 +160,12 @@ object UpdateChecker {
             val j = JSONObject(body)
             if (!j.optBoolean("success", false)) return@runCatching CheckResult(null, null, null)
             val data = j.optJSONObject("data") ?: return@runCatching CheckResult(null, null, null)
+            // 通篇检测 #5: 服务端签名(EDCSA/kin-v2)存在时必须验通过, 否则清单可以被替换。
+            val sig = j.optString("sig", "")
+            if (sig.isNotEmpty() && !verifyManifestSig(data, sig)) {
+                Log.w(TAG, "更新清单验签失败, 忽略本次更新")
+                return@runCatching CheckResult(null, null, null)
+            }
 
             // 三通道对应(服务端已如此配置):
             //   App    → data.app    → APK 安装
@@ -113,6 +192,7 @@ object UpdateChecker {
             downloadUrl = part.optString("download_url", ""),
             size = part.optLong("size", 0),
             forceUpdate = part.optBoolean("force_update", false),
+            sha256 = part.optString("sha256", ""),
         )
     }
 
@@ -152,10 +232,18 @@ object UpdateChecker {
     fun formatSize(bytes: Long): String = when {
         bytes <= 0 -> ""
         bytes < 1024 -> "$bytes B"
-        bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
-        bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024)
-        else -> "%.2f GB".format(bytes / 1024.0 / 1024 / 1024)
+        bytes < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        bytes < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024)
+        else -> String.format(Locale.US, "%.2f GB", bytes / 1024.0 / 1024 / 1024)
     }
+
+    /**
+     * 版本名来自服务端 JSON, 只能用来拼文件名: 只保留 [0-9A-Za-z._-], 其余替换成 '_'。
+     * 不净化时 versionName 里带 '/' 会让 DownloadManager.setDestinationInExternalPublicDir
+     * 直接抛 IllegalStateException(下载按钮一点就崩), 带引号则会污染下游 root shell 路径。
+     */
+    private fun safeVersionTag(v: String): String =
+        v.trim().replace(Regex("[^0-9A-Za-z._-]"), "_").take(32).ifEmpty { "unknown" }
 
     // ── App 更新:下载 APK 并调安装器 ──
 
@@ -171,7 +259,11 @@ object UpdateChecker {
         onDone: (Boolean, String) -> Unit = { _, _ -> },
     ): Long {
         val url = fullUrl(info.downloadUrl)
-        val apkFileName = "Kin_v${info.versionName}.apk"
+        if (url.isEmpty()) {
+            onDone(false, "下载地址被拒绝(非 HTTPS)")
+            return -1L
+        }
+        val apkFileName = "Kin_v${safeVersionTag(info.versionName)}.apk"
 
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val req = DownloadManager.Request(Uri.parse(url)).apply {
@@ -195,15 +287,27 @@ object UpdateChecker {
         val t = Thread({
             var lastProgress = -1
             val query = DownloadManager.Query().setFilterById(id)
+            try {
             while (!Thread.interrupted()) {
                 try { Thread.sleep(500) } catch (_: InterruptedException) { return@Thread }
-                val c: Cursor = dm.query(query) ?: break
-                if (!c.moveToFirst()) { c.close(); break }
+                val c: Cursor = dm.query(query) ?: run {
+                    mainHandler.post { onDone(false, "下载状态查询失败，请稍后重试") }
+                    return@Thread
+                }
+                if (!c.moveToFirst()) {
+                    c.close()
+                    mainHandler.post { onDone(false, "下载任务已丢失，请重新下载") }
+                    return@Thread
+                }
                 val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
                 val bytesIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
                 val totalIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
                 val uriIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
-                if (statusIdx < 0) { c.close(); break }
+                if (statusIdx < 0) {
+                    c.close()
+                    mainHandler.post { onDone(false, "下载状态不可用，请稍后重试") }
+                    return@Thread
+                }
                 val status = c.getInt(statusIdx)
                 val dled = if (bytesIdx >= 0) c.getLong(bytesIdx) else 0L
                 val total = if (totalIdx >= 0) c.getLong(totalIdx) else 0L
@@ -247,6 +351,11 @@ object UpdateChecker {
                     DownloadManager.STATUS_PAUSED,
                     DownloadManager.STATUS_PENDING -> { /* 继续轮询 */ }
                 }
+            }
+            } catch (e: Throwable) {
+                // 查询/回调抛异常时线程会静默死掉, UI 就永远停在"下载中"; 这里兜住并回报失败。
+                Log.w(TAG, "apk download poll failed", e)
+                mainHandler.post { onDone(false, "下载状态查询失败，请稍后重试") }
             }
         }, "apk-download-poll")
         t.isDaemon = true
@@ -294,14 +403,19 @@ object UpdateChecker {
         onProgress: (Int) -> Unit = {},
     ): String? = withContext(Dispatchers.IO) {
         val url = fullUrl(info.downloadUrl)
-        val fileName = "kin-module-v${info.versionName}.zip"
+        if (url.isEmpty()) {
+            Log.w(TAG, "模块下载地址被拒绝(非 HTTPS)")
+            return@withContext null
+        }
+        val fileName = "kin-module-v${safeVersionTag(info.versionName)}.zip"
         // 先下载到 app cache(永远可写),下载完成后用 root 搬到 CTS_DIR(兼容分区存储)
         val tmpFile = File(context.cacheDir, fileName)
         if (tmpFile.exists()) tmpFile.delete()
         runCatching {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 10000
-            conn.readTimeout = 0
+            // 0 = 永不超时: 服务端卡住时下载协程会永久挂起(进度永远停在某个百分比, 也无法重试)。
+            conn.readTimeout = 30_000
             conn.connect()
             val total = conn.contentLengthLong
             var downloaded = 0L
@@ -327,6 +441,8 @@ object UpdateChecker {
             }
             conn.disconnect()
             mainHandler.post { onProgress(100) }
+            // 通篇检测 #5: 服务端给了 sha256 就必须校验, 不符直接丢弃。
+            if (!verifyAsset(info, tmpFile, "模块 zip")) return@withContext null
             // 用 root 搬到 CTS_DIR(确保 daemon/Magisk 可访问)
             val ctsDir = RootShell.CTS_DIR
             val dstPath = "$ctsDir/$fileName"
@@ -361,12 +477,15 @@ object UpdateChecker {
         onProgress: (Int) -> Unit = {},
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val url = fullUrl(info.downloadUrl)
+        if (url.isEmpty()) return@withContext Pair(false, "下载地址被拒绝(非 HTTPS)")
         val tmpFile = File(context.cacheDir, "Kinetic.new")
         if (tmpFile.exists()) tmpFile.delete()
         runCatching {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 10000
-            conn.readTimeout = 0
+            // 0 = 永不超时: 服务端卡住时下载协程会永久挂起(进度永远停在某个百分比)。
+            // 热更新是十几 MB 的二进制, 30s 无数据足以判为断流。
+            conn.readTimeout = 30_000
             conn.connect()
             val total = conn.contentLengthLong
             var downloaded = 0L
@@ -395,6 +514,10 @@ object UpdateChecker {
 
             if (!tmpFile.exists() || tmpFile.length() == 0L) {
                 return@runCatching Pair(false, "下载失败: 文件为空")
+            }
+            // 通篇检测 #5: root 二进制零校验等于把 root 后门挂在网上; sha256 不符绝不部署。
+            if (!verifyAsset(info, tmpFile, "Kinetic")) {
+                return@runCatching Pair(false, "完整性校验失败: sha256 不符, 已丢弃下载")
             }
 
             // root 部署: 覆盖 Kinetic + 写 binary.version + 杀旧守护。

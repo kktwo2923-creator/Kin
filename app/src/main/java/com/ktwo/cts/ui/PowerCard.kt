@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,18 +24,20 @@ import com.ktwo.cts.data.PowerSession
 /** 平滑折线(Catmull-Rom→贝塞尔)功耗曲线。 */
 @Composable
 fun Sparkline(values: List<Double>, modifier: Modifier, color: Color) {
-    if (values.size < 2) { Spacer(modifier); return }
-    val mn = values.min()
-    val mx = values.max()
+    // NaN / Infinity 会一路进入 Offset 与 Path, 先清洗(同 LineChart 的约定)。
+    val data = remember(values) { finiteOrPrevious(values.map { it.toFloat() }).map { it.toDouble() } }
+    if (data.size < 2) { Spacer(modifier); return }
+    val mn = data.min()
+    val mx = data.max()
     val range = (mx - mn).let { if (it > 1e-6) it else 1.0 }
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val n = values.size
+        val n = data.size
         val pad = h * 0.12f
         fun px(i: Int) = w * i / (n - 1)
         fun py(v: Double) = (h - pad) - ((v - mn) / range * (h - 2 * pad)).toFloat()
-        val pts = List(n) { Offset(px(it), py(values[it])) }
+        val pts = List(n) { Offset(px(it), py(data[it])) }
         val path = Path().apply {
             moveTo(pts[0].x, pts[0].y)
             for (i in 0 until n - 1) {
@@ -116,7 +119,10 @@ fun MultiSeriesChart(samples: List<com.ktwo.cts.data.PwrSample>, cellCount: Int,
     if (samples.size < 2) { Spacer(modifier); return }
     val cBlue = Color(0xFF2563EB); val cGreen = Color(0xFF22C55E)
     val cTemp = Color(0xFFFB7185); val cVolt = Color(0xFFF59E0B)
-    val watts = samples.map { com.ktwo.cts.data.PowerHistory.watt(it.curMa, it.voltMv, cellCount) }
+    // 功耗由毫安/电压算出, 异常样本可能是 NaN/Infinity → 先清洗再求量程, 否则整张图变空白。
+    val watts = finiteOrPrevious(
+        samples.map { com.ktwo.cts.data.PowerHistory.watt(it.curMa, it.voltMv, cellCount).toFloat() }
+    ).map { it.toDouble() }.ifEmpty { List(samples.size) { 0.0 } }   // 全是 NaN 时不留空表(max() 会抛)
     val maxW = (watts.max().coerceAtLeast(1.0))
     Canvas(modifier) {
         val w = size.width; val h = size.height

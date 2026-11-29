@@ -76,10 +76,13 @@ fun MemoryCard(snap: MetricReader.Snapshot?, modifier: Modifier = Modifier) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        val usedSum = (if (ramPct >= 0) ramPct else 0) + (if (swapPct >= 0) swapPct else 0)
+        // 旧文案 "Used (RAM% + Swap%)" 把两个不同分母的百分比相加, 能超过 100%, 语义不成立。
+        // 改成总容量 + SwapCached(两条进度条已经分别展示了 RAM/Swap 占用)。
         val swapCached = snap?.swapCachedMb ?: -1
+        val totalGb = snap?.ramTotalGb ?: -1.0
         Text(
-            "Used $usedSum%   SwapCached ${if (swapCached >= 0) "${swapCached}MB" else "--"}",
+            "Total ${if (totalGb > 0) String.format(java.util.Locale.US, "%.1fG", totalGb) else "--"}" +
+                "   SwapCached ${if (swapCached >= 0) "${swapCached}MB" else "--"}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

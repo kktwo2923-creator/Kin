@@ -21,7 +21,7 @@ object FsmCurve {
     private const val REF_HWMAX_BIG = 3_302_400f
 
     /** 内置 GPU 上限百分比(镜像 AutoFsm::gpuPctForState)。 */
-    val GPU_BUILTIN = intArrayOf(40, 45, 60, 85, 80, 100)
+    val GPU_BUILTIN = intArrayOf(20, 30, 50, 50, 50, 100)
 
     // alpha 不设界(与 daemon 一致): 可负(比均衡更激进)/可超 1000(比省电包络更省),
     // 超出两端按外插换算, 结果由下方硬件边界兜底。

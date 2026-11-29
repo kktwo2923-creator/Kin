@@ -63,7 +63,8 @@ object ProcSampler {
         if (topUsable) {
             // 覆盖全部进程(不再只取前 40): 否则前 40 名多被系统/原生进程占满, 过滤后应用寥寥, 显示不全
             val out = runCatching {
-                RootShell.exec("top -b -n 1 -o PID,%CPU,RES,CMDLINE -s 2 2>/dev/null | head -n 400")
+                // 悬浮窗每 2s 调一次: 必须带超时, 否则 top 卡住会把共享 su 会话一起拖死(全部 root 读数停摆)。
+                RootShell.execTimed(4, "top -b -n 1 -o PID,%CPU,RES,CMDLINE -s 2 2>/dev/null | head -n 400")
             }.getOrDefault("")
             val rows = ArrayList<Proc>()
             out.lineSequence().forEach { line ->
@@ -88,7 +89,8 @@ object ProcSampler {
     fun topThreads(limit: Int = 24, pid: Int = -1): List<Thr> {
         if (!RootShell.isRooted() || pid <= 0) return emptyList()
         val out = runCatching {
-            RootShell.exec("top -b -H -p $pid -n 1 -o PID,TID,%CPU,S,CMDLINE -s 3 2>/dev/null | head -n 400")
+            // 同上: 线程列表也走超时, 防止 top -H 在高负载下挂起阻塞整条采样链。
+            RootShell.execTimed(5, "top -b -H -p $pid -n 1 -o PID,TID,%CPU,S,CMDLINE -s 3 2>/dev/null | head -n 400")
         }.getOrDefault("")
         val rows = ArrayList<Thr>()
         out.lineSequence().forEach { line ->
@@ -119,7 +121,7 @@ object ProcSampler {
                 cmd.append("echo \"@S \$(cat /proc/${r.tid}/stat 2>/dev/null)\"; ")
                 cmd.append("echo \"@A \$(grep Cpus_allowed_list /proc/${r.tid}/status 2>/dev/null)\"; ")
             }
-            val out = RootShell.execTimed(5, cmd.toString())
+            val out = RootShell.execTimed(5, "sh -c '$cmd'")
             val cores = HashMap<Int, Int>()
             val affs = HashMap<Int, String>()
             val comms = HashMap<Int, String>()   // 每线程自身的 comm(Met COMM 列显示它, 非进程名)
@@ -165,9 +167,11 @@ object ProcSampler {
 
     private fun procFallback(limit: Int): List<Proc> {
         val ncpu = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-        // 一次性 dump 所有 pid 的 stat + comm
+        // 一次性 dump 所有 pid 的 stat + comm。
+        // 复合 for 循环要 sh -c 包裹: execTimed 只能把 timeout 套在紧跟的第一个进程上,
+        // 裸 for 会被当成命令名("timeout: can't execute 'for'")→ 回退表恒为空。
         val dump = runCatching {
-            RootShell.execTimed(5, "for p in /proc/[0-9]*; do echo \"@@\$(basename \$p) \$(cat \$p/stat 2>/dev/null)\"; done")
+            RootShell.execTimed(5, "sh -c 'for p in /proc/[0-9]*; do echo \"@@\$(basename \$p) \$(cat \$p/stat 2>/dev/null)\"; done'")
         }.getOrDefault("")
         val total = totalJiffies()
         // 差分基线读写均加锁, 防并发采样错乱

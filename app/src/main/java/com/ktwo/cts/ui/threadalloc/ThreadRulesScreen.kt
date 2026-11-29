@@ -100,6 +100,16 @@ fun ThreadRulesScreen(onBack: () -> Unit) {
         ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     // 应用列表 = 绑核规则 ∪ 实时优先级规则 覆盖的全部应用
+    // 通篇检测 #22: labelOf 在组合期做 PackageManager 查询, 规则多时首帧会串起 N 次 binder IPC。
+    // 这里在 IO 预取一次 pkg→label 缓存, 组合期只查 map。
+    var labelCache by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(rules, prioRules) {
+        val pkgs = (rules.keys + prioRules.keys).sorted()
+        if (pkgs.isEmpty()) { labelCache = emptyMap(); return@LaunchedEffect }
+        labelCache = withContext(Dispatchers.IO) {
+            pkgs.associateWith { pkg -> labelOf(ctx, pkg) }
+        }
+    }
     val allPkgs = remember(rules, prioRules) { (rules.keys + prioRules.keys).sorted() }
 
     Scaffold(
@@ -148,21 +158,24 @@ fun ThreadRulesScreen(onBack: () -> Unit) {
                                 }.getOrNull().orEmpty()
                                 if (text.isBlank()) { toast("剪贴板为空"); return@DropdownMenuItem }
                                 scope.launch {
-                                    // 依次尝试两种格式: applist.conf(绑核) / priority.prop(优先级)
+                                    // 依次尝试两种格式: applist.conf(绑核) / priority.prop(优先级)。
+                                    // 「导出到剪贴板」是把两段拼在一起的, 所以导入时两段都要认:
+                                    // 原实现 bind 非空就 return, 会把同一份导出里的优先级段整段丢掉。
                                     val bind = runCatching { ThreadAllocRules.parse(text) }
                                         .getOrDefault(linkedMapOf())
                                     val prio = runCatching { ThreadPrioRules.parse(text) }
                                         .getOrDefault(linkedMapOf())
+                                    val bindN =
+                                        if (bind.isEmpty()) 0 else ThreadAllocRuleStore.importRules(ctx, bind)
+                                    val prioN =
+                                        if (prio.isEmpty()) 0 else ThreadPrioRuleStore.importRules(ctx, prio)
+                                    if (bindN > 0) com.ktwo.cts.service.ThreadRuleService.start(ctx)
                                     when {
-                                        bind.isNotEmpty() -> {
-                                            val n = ThreadAllocRuleStore.importRules(ctx, bind)
-                                            if (n > 0) com.ktwo.cts.service.ThreadRuleService.start(ctx)
-                                            toast("已导入 $n 个应用的绑核规则")
-                                        }
-                                        prio.isNotEmpty() -> {
-                                            val n = ThreadPrioRuleStore.importRules(ctx, prio)
-                                            toast("已导入 $n 个应用的实时优先级规则")
-                                        }
+                                        bindN > 0 && prioN > 0 -> toast(
+                                            "已导入 $bindN 个应用的绑核规则 + $prioN 个应用的实时优先级规则"
+                                        )
+                                        bindN > 0 -> toast("已导入 $bindN 个应用的绑核规则")
+                                        prioN > 0 -> toast("已导入 $prioN 个应用的实时优先级规则")
                                         else -> toast("剪贴板内容不是有效的 AppOpt/priority.prop 配置")
                                     }
                                 }
@@ -253,7 +266,7 @@ fun ThreadRulesScreen(onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    labelOf(ctx, pkg),
+                                    labelCache[pkg] ?: pkg,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
@@ -723,7 +736,9 @@ private fun RuleEditorSheet(
                                 OutlinedTextField(
                                     value = if (r.policy == ThreadPrioRules.OTHER) "0" else r.prio.toString(),
                                     onValueChange = { v ->
-                                        val p = v.filter { it.isDigit() }.toIntOrNull() ?: 0
+                                        // 只接受 1..99: 后端 normalize 会静默 clamp, 界面上先钳住,
+                                        // 免得用户输入 0 / 300 后看到的值与落盘值不一致。
+                                        val p = v.filter { it.isDigit() }.take(2).toIntOrNull()?.coerceIn(1, 99) ?: 1
                                         prioRows = prioRows.toMutableList().also { it[i] = r.copy(prio = p) }
                                     },
                                     enabled = r.policy != ThreadPrioRules.OTHER,

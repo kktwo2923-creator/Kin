@@ -41,8 +41,9 @@ Kin 调度守护的图形控制端 —— 智能调度 · 应用画像 · 线程
 - **App**:官方构建由维护者通过自有渠道分发(含 Pro 授权与在线更新)。
 - **守护模块**:见 [Kin-Daemon](https://github.com/kktwo2923-creator/Kin-Daemon),构建与打包方式见其 README。
 
-> ⚠️ **从源码自行构建的版本默认使用占位符后端**:Pro 授权、在线支付与在线更新不可用,其余调度、监控、
-> 应用画像等功能完整可用。需要这些能力请自建后端,并用下方构建参数指向它。
+> ⚠️ **从源码自行构建时**,`ctsLicenseBase` / `ctsUpdateBase` 默认均为 `https://ktwo.top:8443`(与 `app/build.gradle.kts` 一致),
+> 可用 `-PctsLicenseBase=` / `-PctsUpdateBase=` 等 `-P` 属性覆盖。`ctsApiKey` 仍为占位符,未注入有效密钥时 Pro 授权与在线支付不可用;
+> 其余调度、监控、应用画像等功能完整可用。
 
 ## 核心功能
 
@@ -90,22 +91,24 @@ export ANDROID_NDK=/path/to/ndk
 
 ### 私有部署参数
 
-授权服务器与 API 密钥**不硬编码在源码里**,默认是占位符。更新服务器默认是 `https://ktwo.top:8443`。自建部署时通过
-构建参数注入(也可写进 `~/.gradle/gradle.properties`,不随仓库分发):
+授权服务器、更新服务器、模块下载地址等**不硬编码在源码里**。Gradle 默认
+`ctsLicenseBase` / `ctsUpdateBase` 均为 `https://ktwo.top:8443`(与 `app/build.gradle.kts` 一致)。
+构建时可用 `-PctsLicenseBase=` / `-PctsUpdateBase=` 等 `-P` 属性覆盖(也可写进 `~/.gradle/gradle.properties`,不随仓库分发):
 
 ```bash
+# 使用真实默认(也可省略两行 Base,效果相同)
 ./gradlew :app:assembleRelease \
-  -PctsLicenseBase=https://your-license-server \
+  -PctsLicenseBase=https://ktwo.top:8443 \
   -PctsApiKey=APPVERIFY_你的密钥 \
-  -PctsUpdateBase=https://your-update-server \
+  -PctsUpdateBase=https://ktwo.top:8443 \
   -PctsModuleUrl=https://你的下载地址
 ```
 
 | 参数 | 用途 | 默认值 |
 |---|---|---|
-| `ctsLicenseBase` | 授权/支付服务器 | `https://license.example.com` |
+| `ctsLicenseBase` | 授权/支付服务器 | `https://ktwo.top:8443`(可用 `-PctsLicenseBase=` 覆盖) |
 | `ctsApiKey` | 客户端 API 密钥 | `APPVERIFY_REPLACE_ME` |
-| `ctsUpdateBase` | 更新服务器 | `https://ktwo.top:8443` |
+| `ctsUpdateBase` | 更新服务器 | `https://ktwo.top:8443`(可用 `-PctsUpdateBase=` 覆盖) |
 | `ctsModuleUrl` | 内核模块下载地址 | 本仓库 Releases |
 
 授权服务器若为 HTTP 明文,构建会自动放行 cleartext(HTTPS 则不放行)。

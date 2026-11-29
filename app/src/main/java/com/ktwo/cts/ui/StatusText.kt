@@ -15,9 +15,10 @@ internal object StatusText {
     fun number(value: Long, suffix: String = ""): String =
         if (value < 0L) MISSING else "$value$suffix"
 
+    // isFinite() 同时排除 NaN 与 ±Infinity: 两者都不能画成 「Infinity」/「NaN」。
     fun number(value: Float, pattern: String = "%.2f"): String =
-        if (value.isNaN() || value < 0f) MISSING else pattern.format(Locale.US, value)
+        if (!value.isFinite() || value < 0f) MISSING else pattern.format(Locale.US, value)
 
     fun number(value: Double, pattern: String = "%.2f"): String =
-        if (value.isNaN() || value < 0.0) MISSING else pattern.format(Locale.US, value)
+        if (!value.isFinite() || value < 0.0) MISSING else pattern.format(Locale.US, value)
 }

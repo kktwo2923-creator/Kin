@@ -24,9 +24,10 @@ class ScheduleService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var pm: PowerManager
-    private var lastPkg: String = ""
-    private var lastDispatched: String = ""
-    private var screenOn: Boolean = true
+    // 跨线程共享: 广播接收器(main)与 startLoop(Default) 都会改写, 需要可见性保证。
+    @Volatile private var lastPkg: String = ""
+    @Volatile private var lastDispatched: String = ""
+    @Volatile private var screenOn: Boolean = true
 
     private val detector by lazy { ForegroundDetector(this) }
 
@@ -119,10 +120,12 @@ class ScheduleService : Service() {
         while (isActive) {
             try {
                 if (!Prefs.enabled(this@ScheduleService)) { delay(3000); continue }
+                // 息屏先判: 旧顺序先调 daemonAlive()(root pidof), 息屏时每 5s 一次纯浪费。
+                // 60s 只为"醒来后尽快恢复", 顺便也当守护存活的心跳。
+                if (!screenOn) { delay(60000); continue }
                 // daemon 存活时退为纯 GUI,避免与 daemon 同时写 sysfs 打架
                 // (ADPF 热余量推送已移到 AppSwitchService 心跳 —— 那里在守护存活时仍运行)
                 if (RootShell.daemonAlive()) { delay(5000); continue }
-                if (!screenOn) { delay(5000); continue }
                 val pkg = detector.currentForegroundPackage().orEmpty()
                 if (pkg.isNotEmpty() && pkg != lastPkg) {
                     lastPkg = pkg
@@ -146,21 +149,17 @@ class ScheduleService : Service() {
         val ctx = this@ScheduleService
         if (pkg in builtinIgnored || pkg in imePackages) return
         val bl = PrefsExt.blacklist(ctx)
-        val global = globalScene()
-        // mode.txt=auto 时兜底调度也不改写 mode.txt，也不套用 perapp 画像。
-        if (global == "auto") {
-            if (lastDispatched != "auto") applyAndUpdate("auto", "$pkg(智能)")
-            return
-        }
         if (pkg in bl) {
             // 黑名单=不接管:回到全局模式,而不是停留在上一个(常为灭屏/前一应用的省电)模式
-            if (global.isNotBlank() && global != lastDispatched) applyAndUpdate(global, "$pkg(黑名单·跟随全局)")
+            val g = RootShell.readGlobalMode()
+            if (g.isNotBlank() && g != lastDispatched) applyAndUpdate(g, "$pkg(黑名单·跟随全局)")
             return
         }
 
         val profiles = RootShell.readPerApp()
         val perApp = profiles[pkg]
-        val target = if (perApp.isNullOrEmpty() || perApp == "follow") global else perApp
+        val target = if (perApp.isNullOrEmpty() || perApp == "follow")
+            RootShell.readGlobalMode() else perApp
         if (target.isBlank()) return
 
         if (target == lastDispatched) return
@@ -168,16 +167,7 @@ class ScheduleService : Service() {
         applyAndUpdate(target, pkg)
     }
 
-    /** 全局情景只认 mode.txt。读不到才退回 perapp 的 `*` 行。 */
-    private fun globalScene(): String {
-        val file = RootShell.readModeFile()
-        if (!file.isNullOrBlank()) return file
-        return RootShell.readGlobalMode()
-    }
-
     private suspend fun dispatchScreenOff() {
-        // 智能档开着时灭屏不把 mode.txt 改成 powersave。
-        if (globalScene() == "auto") return
         applyAndUpdate("powersave", "(灭屏)")
     }
 

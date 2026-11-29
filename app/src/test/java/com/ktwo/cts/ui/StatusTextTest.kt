@@ -30,12 +30,13 @@ class StatusTextTest {
     }
 
     @Test
-    fun manualTelemetryMinusOneIsDash() {
-        assertEquals("—", AutoMonitorMetrics.tempText(-1, false))
-        assertEquals("—", AutoMonitorMetrics.battText(-1, false, false))
-        assertEquals("—", AutoMonitorMetrics.currentText(-1, true, false))
-        assertEquals("—", AutoMonitorMetrics.tempText(-1, true))
-        assertFalse(AutoMonitorMetrics.currentText(-1, false, true).contains("-1"))
+    fun infiniteValuesRenderAsDash() {
+        // NaN 之外, ±Infinity 也不能被格式化成 "Infinity"/"-Infinity" 画到界面上。
+        assertEquals("—", StatusText.number(Float.POSITIVE_INFINITY))
+        assertEquals("—", StatusText.number(Float.NEGATIVE_INFINITY))
+        assertEquals("—", StatusText.number(Double.POSITIVE_INFINITY))
+        assertEquals("—", StatusText.number(Double.NEGATIVE_INFINITY, "℃"))
+        assertFalse(StatusText.number(Float.POSITIVE_INFINITY).contains("Inf"))
     }
 
     @Test

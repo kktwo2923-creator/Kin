@@ -64,10 +64,12 @@ object ThreadAllocator {
         val pid = findPid(pkg) ?: return@runCatching 0
 
         // 一条命令列出 "tid 线程名", 减少 shell 往返
-        // execTimed(P1-l): /proc 遍历在高负载时可能挂起, 加 5s 超时保护
+        // execTimed(P1-l): /proc 遍历在高负载时可能挂起, 加 5s 超时保护。
+        // for 循环是复合脚本: 必须 sh -c '...' 包裹, 否则 timeout 只把 "for" 当命令名执行
+        // (报 timeout: can't execute 'for'), 输出恒为空 → 渲染线程一个都匹配不到。
         val listing = RootShell.execTimed(5,
-            "for t in /proc/$pid/task/*; do " +
-            "echo \"\${t##*/} \$(cat \$t/comm 2>/dev/null)\"; done"
+            "sh -c 'for t in /proc/$pid/task/*; do " +
+            "echo \"\${t##*/} \$(cat \$t/comm 2>/dev/null)\"; done'"
         )
         val renderTids = listing.lines().mapNotNull { line ->
             val sp = line.trim().split(' ', limit = 2)
@@ -115,8 +117,10 @@ object ThreadAllocator {
             "echo \"@S \$(cat \$t/stat 2>/dev/null)\"; " +
             "echo \"@A \$(grep Cpus_allowed_list \$t/status 2>/dev/null)\"; " +
             "done"
-        // execTimed(P1-l): 线程数多的进程遍历 /proc 可能耗时, 加 5s 超时保护
-        val out = RootShell.execTimed(5, cmd)
+        // execTimed(P1-l): 线程数多的进程遍历 /proc 可能耗时, 加 5s 超时保护。
+        // 复合 for 循环必须 sh -c 包裹: 否则 timeout 会把 "for" 当命令执行, 结果恒为空
+        // (「实时线程」页永远显示不出线程)。
+        val out = RootShell.execTimed(5, "sh -c '$cmd'")
         if (out.isBlank()) return@runCatching emptyList()
 
         val result = ArrayList<ThreadInfo>()

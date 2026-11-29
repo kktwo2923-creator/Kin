@@ -35,6 +35,8 @@ import com.ktwo.cts.ui.fpsrecord.ThreadLoadScreen
 import com.ktwo.cts.ui.governor.GovernorParamsScreen
 import com.ktwo.cts.ui.memory.MemoryDetailScreen
 import com.ktwo.cts.ui.process.ProcessScreen
+import com.ktwo.cts.ui.threadalloc.ThreadAllocScreen
+import com.ktwo.cts.ui.threadalloc.ThreadRulesScreen
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.ktwo.cts.updater.UpdateAvailableDialog
@@ -262,7 +264,7 @@ fun AppRoot() {
                             onOpenCpu      = { nav.navigate("cpu") },
                             onOpenAutoMode = { nav.navigate("automode") },
                             onOpenSmartPolicy = { nav.navigate("smartpolicy") },
-                            onOpenFpsRecord = { nav.navigate("fpsrecord") },
+                            onOpenMemory = { nav.navigate("memory") },
                             onOpenColorOs = { nav.navigate("coloros") },
                         )
                     }
@@ -325,6 +327,19 @@ fun AppRoot() {
                     }
                     composable("process") {
                         ProcessScreen(onBack = { nav.popBackStack() })
+                    }
+                    // 线程分配: 页面早就写好了, 但一直没注册路由/入口(点不到)。
+                    // 注册后 FeaturesScreen 的「线程分配」瓦片才能进来。
+                    composable("threadalloc") {
+                        ThreadAllocScreen(
+                            onBack = { nav.popBackStack() },
+                            onOpenRules = { nav.navigate("threadalloc_rules") },
+                            proUnlocked = proUnlocked,
+                            onNeedPro = { nav.navigate("pro") },
+                        )
+                    }
+                    composable("threadalloc_rules") {
+                        ThreadRulesScreen(onBack = { nav.popBackStack() })
                     }
                     composable("memory") {
                         MemoryDetailScreen(onBack = { nav.popBackStack() })
@@ -407,7 +422,7 @@ fun AppRoot() {
                         title = { Text("让智能调度更懂你") },
                         text = {
                             Text(
-                                "智能调度已经运行了一段时间。回答几个小问题(睡眠时间、省电偏好、是否卡顿)," +
+                                "智能调度已经运行了一段时间。回答几个小问题(睡眠时间、省电偏好、是否卡顿、充电习惯)," +
                                     "帮它把不同负载下的频率调得更合适。"
                             )
                         },

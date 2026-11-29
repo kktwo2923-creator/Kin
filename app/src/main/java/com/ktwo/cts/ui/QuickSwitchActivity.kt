@@ -49,10 +49,13 @@ private fun QuickSwitchDialog(onDismiss: () -> Unit) {
     var smartOn by remember { mutableStateOf(false) }
 
     suspend fun reloadMode() {
-        val file = withContext(Dispatchers.IO) { RootShell.readModeFile() }
-        // 展示只认 mode.txt，不回退 coreturbo_powermode 或 perapp `*`。
-        current = file.orEmpty()
-        smartOn = file == "auto"
+        val snap = withContext(Dispatchers.IO) {
+            val file = RootShell.readModeFile()
+            val shown = file ?: RootShell.currentMode().ifEmpty { RootShell.readGlobalMode() }
+            shown to (file == "auto")
+        }
+        current = snap.first
+        smartOn = snap.second
     }
     LaunchedEffect(Unit) { reloadMode() }
     val lifecycleOwner = LocalLifecycleOwner.current

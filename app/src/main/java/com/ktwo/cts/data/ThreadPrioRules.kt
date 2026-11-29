@@ -264,9 +264,22 @@ object ThreadPrioRuleStore {
         return parsed
     }
 
+
+    // 本地规则文件同目录 tmp + rename: 直接 writeText 覆盖时若进程被杀, 会留下半截规则,
+    // 下次启动解析失败 → 整份规则丢失(而缓存里还显示有)。
+    private fun writeAtomic(target: java.io.File, text: String) {
+        val tmp = java.io.File(target.absolutePath + ".tmp")
+        runCatching {
+            tmp.writeText(text)
+            if (tmp.renameTo(target)) return
+        }
+        runCatching { target.writeText(text) }   // rename 失败(个别目录)退回直写
+        runCatching { tmp.delete() }
+    }
+
     private fun persistLocked(ctx: Context, map: Map<String, List<TaPrioRule>>) {
         val text = ThreadPrioRules.serialize(map)
-        runCatching { file(ctx).writeText(text) }
+        runCatching { writeAtomic(file(ctx), text) }
         cache.value = LinkedHashMap(map)
         // 规则一改就推守护(mtime/size 变即热重载); 无 root 静默失败。
         runCatching { RootShell.writeThreadPriorityRules(text) }

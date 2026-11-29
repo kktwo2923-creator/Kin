@@ -1,5 +1,5 @@
-// 智能档(自动模式)设置页:把 daemon 的 Function.AutoMode 旋钮做成开关/滑块,写回 settings.json 热重载。
-// 总开关:开智能在 enable 读回成功后写 mode.txt=auto;关智能回到进入前的四档。其余旋钮改内存副本,点"保存"才落盘。
+// 智能档(自动模式)设置页:把 daemon 的 Function.AutoMode 旋钮做成开关/滑块,写回 config.json 热重载。
+// 总开关切换全局模式 auto<->balance;其余旋钮改内存副本,点"保存"才落盘。
 package com.ktwo.cts.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.ktwo.cts.data.Mode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,8 +36,6 @@ fun AutoModeScreen(
     val loading by vm.loading.collectAsStateWithLifecycle()
     val smartEnabled by vm.smartEnabled.collectAsStateWithLifecycle()
     val dirty by vm.dirty.collectAsStateWithLifecycle()
-    val restoreKey by vm.restoreModeKey.collectAsStateWithLifecycle()
-    val restoreName = Mode.entries.firstOrNull { it.key == restoreKey }?.label
 
     var showAdvanced by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -138,10 +135,8 @@ fun AutoModeScreen(
                             Text(
                                 when {
                                     !proUnlocked -> "智能版功能 · 点开关前往解锁"
-                                    smartEnabled && restoreName != null ->
-                                        "已启用 · 关闭后回到$restoreName"
-                                    smartEnabled -> "已启用 · 关闭后回到均衡档（无历史情景）"
-                                    else -> "关闭 · 开启时记下当前情景，关闭后回到该情景；无记录则回到均衡档"
+                                    smartEnabled -> "已启用 · 全局切到智能档,按温度/电量/负载自动调度"
+                                    else -> "关闭 · 全局回到均衡档"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -175,9 +170,14 @@ fun AutoModeScreen(
                     cfg.coolLeanPerf,
                 ) { vm.update { c -> c.copy(coolLeanPerf = it) } }
                 HorizontalDivider()
+                AmToggle(
+                    "充电时也省电", "默认充电+亮屏+机身凉爽时会把省电策略收一收(更流畅);开启后充电也保持学习到的省电倾向",
+                    cfg.chargeLean == "saver",
+                ) { vm.update { c -> c.copy(chargeLean = if (it) "saver" else "") } }
+                HorizontalDivider()
                 AmSlider(
                     "学习强度", "越大越快适应你的习惯;太大易受偶发情况影响",
-                    cfg.learnRate, 10, 300, unit = "", step = 5,
+                    cfg.learnRate, 10, 1000, unit = "", step = 5,
                 ) { vm.update { c -> c.copy(learnRate = it) } }
                 HorizontalDivider()
                 AmSlider(
@@ -197,7 +197,7 @@ fun AutoModeScreen(
                         HorizontalDivider()
                         AmSlider(
                             "低电触发电量", "电量 ≤ 此值开始省电",
-                            cfg.lowBatt, 5, 50, unit = "%",
+                            cfg.lowBatt, 5, 39, unit = "%",
                         ) { vm.update { c -> c.copy(lowBatt = it) } }
                     }
                 }
@@ -226,22 +226,22 @@ fun AutoModeScreen(
             AmSection("温度控制") {
                 AmSlider(
                     "开始降温温度", "超过此温度开始逐步偏省电压频(℃)",
-                    cfg.warmTemp, 40, 75, unit = "℃",
+                    cfg.warmTemp, 40, 94, unit = "℃",
                 ) { vm.update { c -> c.copy(warmTemp = it) } }
                 HorizontalDivider()
                 AmSlider(
                     "热保护温度", "达到此温度强制大幅省电护机(℃)",
-                    cfg.vetoTemp, 50, 90, unit = "℃",
+                    cfg.vetoTemp, 40, 100, unit = "℃",
                 ) { vm.update { c -> c.copy(vetoTemp = it) } }
                 HorizontalDivider()
                 AmSlider(
                     "压频起始温度", "主动调频:多热开始压到散热档(℃,需 > 松手温度)",
-                    cfg.fsmSustainedEnter, 45, 80, unit = "℃",
+                    cfg.fsmSustainedEnter, 40, 95, unit = "℃",
                 ) { vm.update { c -> c.copy(fsmSustainedEnter = it) } }
                 HorizontalDivider()
                 AmSlider(
                     "松手温度", "降到此温度以下才退出散热档(℃)",
-                    cfg.fsmSustainedExit, 40, 70, unit = "℃",
+                    cfg.fsmSustainedExit, 35, 94, unit = "℃",
                 ) { vm.update { c -> c.copy(fsmSustainedExit = it) } }
             }
 
@@ -414,7 +414,10 @@ private fun AmSlider(
     step: Int = 1,
     onChange: (Int) -> Unit,
 ) {
-    val v = value.coerceIn(min, max)
+    // 通篇检测 #13: 显示值必须等于实际生效值 —— 超出 UI 范围的历史配置不再被 coerce 成范围内的假值。
+    val shown = value
+    val v = shown.coerceIn(min, max)
+    val outOfRange = shown != v
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -424,6 +427,13 @@ private fun AmSlider(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (outOfRange) {
+                    Text(
+                        "注意: 当前 $shown$unit 超出建议范围($min–$max$unit)，守护会钳位或回退默认",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             // 紧凑步进胶囊 [ − 值 + ]:小巧、贴合液态玻璃语言,精调 ±step。
@@ -434,7 +444,7 @@ private fun AmSlider(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StepGlyph("−", v > min) { onChange((v - step).coerceIn(min, max)) }
                     Text(
-                        "$v$unit",
+                        "$shown$unit",
                         Modifier.widthIn(min = 32.dp),
                         textAlign = TextAlign.Center,
                         fontWeight = FontWeight.SemiBold,

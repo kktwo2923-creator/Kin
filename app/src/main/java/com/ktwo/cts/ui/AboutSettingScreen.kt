@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
@@ -128,6 +129,10 @@ fun AboutSettingScreen(
         refreshPerms()
         onPauseOrDispose { }
     }
+    // LifecycleResumeEffect 只对「之后发生」的 ON_RESUME 回调。本页是从「关于」导航进来的,
+    // 此时 Activity 早已 RESUMED, 不会再有 ON_RESUME —— 必须首帧主动查一次, 否则权限行
+    // 会一直停在上面的占位初值(比如 Root 明明没授权也显示"已授权")。
+    LaunchedEffect(Unit) { refreshPerms() }
 
     // 把选中图片复制到 App 私有目录存绝对路径,避免临时 content URI 重启失效
     val pickWallpaper = rememberLauncherForActivityResult(
@@ -388,6 +393,18 @@ fun AboutSettingScreen(
                         ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
+                )
+                PrefDivider()
+                // 通篇检测 #27: 防重签名默认 fail-open, 界面上看不出有没有启用 —— 这里显式标出来。
+                PermRow(
+                    name = "完整性校验(防重签名)",
+                    granted = com.ktwo.cts.BuildConfig.SIGNING_CERT_SHA256.isNotBlank(),
+                    desc = if (com.ktwo.cts.BuildConfig.SIGNING_CERT_SHA256.isBlank())
+                        "未启用: 构建未注入 CTS_CERT_SHA256(debug/未配置 CI)"
+                    else "已启用: 编译期证书指纹 "
+                        + com.ktwo.cts.BuildConfig.SIGNING_CERT_SHA256.take(12) + "…",
+                    icon = Icons.Outlined.VerifiedUser,
+                    onAction = null,
                 )
             }
 

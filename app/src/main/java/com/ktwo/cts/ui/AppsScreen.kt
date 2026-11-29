@@ -50,12 +50,16 @@ fun AppsScreen() {
     var query by remember { mutableStateOf(TextFieldValue("")) }
     var showSystem by remember { mutableStateOf(false) }
     val profiles = remember { mutableStateMapOf<String, String>() }
+    var globalMode by remember { mutableStateOf("balance") }
     val blacklist by PrefsExt.blacklistFlow(ctx).collectAsState(initial = emptySet())
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { RootShell.readPerApp() }
+        val loaded = withContext(Dispatchers.IO) {
+            RootShell.readGlobalMode() to RootShell.readPerApp()
+        }
+        globalMode = loaded.first
         profiles.clear()
-        profiles.putAll(loaded)
+        profiles.putAll(loaded.second)
     }
 
     LaunchedEffect(Unit) {
@@ -142,12 +146,18 @@ fun AppsScreen() {
                         blacklisted = app.pkg in blacklist,
                         onChangeMode = { newKey ->
                             scope.launch {
-                                // 只改这一包的画像行。`*` 在写入时按文件里的四档保留，不写 mode.txt，也不写 `* auto`。
-                                withContext(Dispatchers.IO) {
-                                    val star = RootShell.readGlobalMode()
-                                    RootShell.setPerApp(app.pkg, newKey, star)
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching { RootShell.setPerApp(app.pkg, newKey, globalMode) }
+                                        .getOrDefault(false)
                                 }
-                                if (newKey == "follow") profiles.remove(app.pkg)
+                                // 写失败(无 Root/写盘异常)时不要假装已切换: 之前的实现无条件更新界面,
+                                // 用户以为生效了, 实际 perf 文件没变。
+                                if (!ok) {
+                                    android.widget.Toast.makeText(
+                                        ctx, "切换失败, 请检查 Root 权限",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else if (newKey == "follow") profiles.remove(app.pkg)
                                 else profiles[app.pkg] = newKey
                             }
                         },
