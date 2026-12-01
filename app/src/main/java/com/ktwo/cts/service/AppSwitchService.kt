@@ -26,6 +26,9 @@ class AppSwitchService : AccessibilityService() {
         Thread(r, "kin-a11y-io").apply { isDaemon = true }
     }
     private var lastPkg: String = ""
+    // 切换动画期间 windows 可能暂时仍返回旧的最大窗口；保留明确的窗口状态事件包名，
+    // 防止旧窗口快照覆盖刚切入的微信等前台应用。
+    private var pendingEventPkg: String? = null
 
     // 息屏判定: 息屏时前台不会变, 且 daemon 息屏本就不读前台 —— 此时重推 topapp.txt 只会每 2s 白白
     // 唤醒 daemon(用户反馈"息屏还一直检测前台")。故息屏不写, 亮屏后心跳/事件自然恢复推送。
@@ -55,9 +58,13 @@ class AppSwitchService : AccessibilityService() {
         override fun run() {
             // 息屏跳过重推(只保留轻量 Handler 计时, 不做 root 写 / 不唤醒 daemon); 亮屏后下一拍自然恢复。
             if (isInteractive()) {
-                val cur = mainAppFromWindows()
-                if (cur != null && cur != lastPkg) push(cur)               // 漏检自愈: 真实前台已换
-                else if (lastPkg.isNotEmpty()) RootShell.pushTopApp(lastPkg)  // 未换: 仅刷新鲜度
+                // 窗口状态事件比切换动画期间的窗口列表快；优先消费事件包名，
+                // 避免旧的最大窗口把新前台覆盖回上一个应用。
+                val eventPkg = pendingEventPkg
+                pendingEventPkg = null
+                val cur = eventPkg ?: mainAppFromWindows()
+                if (cur != null && cur != lastPkg) push(cur)
+                else if (lastPkg.isNotEmpty()) RootShell.pushTopApp(lastPkg)  // 仅刷新鲜度
                 maybePushHeadroom()   // P2-⑧ ADPF 热余量: 与前台推送同栖(守护存活时本服务仍在跑)
             }
             main.postDelayed(this, HEARTBEAT_MS)
@@ -98,7 +105,9 @@ class AppSwitchService : AccessibilityService() {
     private val trailingEval = Runnable {
         trailingQueued = false
         lastEvalMs = android.os.SystemClock.uptimeMillis()
-        mainAppFromWindows()?.let { push(it) }
+        val eventPkg = pendingEventPkg
+        pendingEventPkg = null
+        (eventPkg ?: mainAppFromWindows())?.let { push(it) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -106,6 +115,11 @@ class AppSwitchService : AccessibilityService() {
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             e.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         // typeWindowsChanged 触发频繁: 节流避免主线程频繁枚举窗口造成卡顿; 被节流的事件不丢, 尾沿补评
+        // 只有 TYPE_WINDOW_STATE_CHANGED 才代表某个 Activity 刚获得窗口状态；
+        // TYPE_WINDOWS_CHANGED 会携带旧窗口/系统窗口包名，不能拿它覆盖已记录的切换事件。
+        val eventPkg = if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            e.packageName?.toString() else null
+        if (!shouldIgnore(eventPkg.orEmpty())) pendingEventPkg = eventPkg
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastEvalMs < 300) {
             if (!trailingQueued) {
@@ -115,9 +129,10 @@ class AppSwitchService : AccessibilityService() {
             return
         }
         lastEvalMs = now
-        // 多窗口/小窗: 取面积最大的应用窗口(全屏主应用), 而非被触摸/聚焦的小窗;
-        // 拿不到窗口列表时退回事件自身包名
-        push(mainAppFromWindows() ?: e.packageName?.toString())
+        val eventCandidate = pendingEventPkg
+        pendingEventPkg = null
+        // 明确事件优先；没有事件包名时才用面积最大的窗口作为多窗口兜底。
+        push(eventCandidate ?: mainAppFromWindows())
     }
 
     private fun push(pkg: String?) {
