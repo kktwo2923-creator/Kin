@@ -71,9 +71,10 @@ import com.ktwo.cts.R
 private data class LinkInfo(val icon: ImageVector, val title: String, val url: String)
 
 private val LINKS = listOf(
-    LinkInfo(Icons.Outlined.Code, "源代码 GitHub", "https://github.com/kktwo2923-creator/Kin"),
+    LinkInfo(Icons.Outlined.Code, "源代码 GitHub", "https://github.com/kktwo2923-creator/Kin-Daemon"),
     LinkInfo(Icons.Outlined.Memory, "Kin 调度守护进程", "https://github.com/kktwo2923-creator/Kin-Daemon"),
     LinkInfo(Icons.Outlined.Public, "UI 设计参考 SukiSU-Ultra", "https://github.com/SukiSU-Ultra/SukiSU-Ultra"),
+    LinkInfo(Icons.Outlined.Public, "UI 设计参考 Metric", "https://www.coolapk.com/link?url=https%3A%2F%2Fgithub.com%2FItosEO%2FMetric%2Freleases"),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
