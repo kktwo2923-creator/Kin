@@ -94,12 +94,14 @@ App 进入智能版解锁页时调用一次，用于把设备记为「今日在�
 }
 ```
 
+同一 `device_id` 当日重复请求是**幂等**的：返回 `200`、同一张卡密，并带 `"already_claimed": true`。
+这样客户端超时重试不会丢卡，也不会重复发卡。
+
 失败约定（App 会原样展示 `message`）：
 
 | HTTP | 场景 | 建议文案 |
 | --- | --- | --- |
-| 409 | 同一 `device_id` 当日已领 | 本机今日已领取过，请勿重复领取 |
-| 429 | 触发限频（设备/IP/全局） | 本机今日领取次数已用完，明天再来吧 |
+| 429 | 同一出口 IP 当日领取超过 10 张 | 同一网络今日领取次数已达上限，请明天再试 |
 | 403 | API Key 错误 / 非 App 渠道 | 领取入口校验失败，请更新到最新版本后重试 |
 | 404 | 接口未开放 | 领取服务暂未开放，请稍后再试 |
 | 5xx | 内部错误 | 领取服务暂时不可用 |
@@ -112,9 +114,9 @@ App 进入智能版解锁页时调用一次，用于把设备记为「今日在�
    `device_id`、`device_info`、`app_version`、`ip`、`license_key`、`claimed_at`。
    同一 `device_id` 每自然日最多 1 张（按服务器时区或 UTC 明确其一）。
 3. **在线记录**：`app_presence(device_id PRIMARY KEY, device_info, app_version, first_seen, last_seen)`；
-   `today_online = COUNT(*) WHERE last_seen >= 当日 00:00`。
-4. **幂等**：同一设备当日重复请求返回 409，且不得再发新卡；若当日已发卡但客户端没收到（超时重试），
-   建议返回 409 并在 `data.license_key` 中带上当日已发的卡密，App 后续可兼容自动恢复。
+   `today_online` = 当日 `verify_logs` 成功设备 ∪ `app_presence` 当日设备；`online_now` = 5 分钟内 presence。
+4. **幂等**：同一设备当日重复请求返回 200 + 同一张卡密 + `already_claimed: true`，
+   绝不再发新卡；客户端超时重试不会丢卡。
 5. **安全**：`device_id` 做长度/字符白名单裁剪；按设备 + IP 双维度限流；不复用网页 `/api/free/claim`
    的 IP 绑定 `claim_token`（那个接口只允许本机 nginx 反代调用）。
 
