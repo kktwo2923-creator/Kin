@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import com.ktwo.cts.root.RootShell
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 无障碍服务:监听窗口焦点变化(TYPE_WINDOW_STATE_CHANGED),把前台包名推给 daemon
@@ -25,7 +26,19 @@ class AppSwitchService : AccessibilityService() {
     private val bg = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "kin-a11y-io").apply { isDaemon = true }
     }
+    // WMS 焦点校验在独立线程执行，避免阻塞无障碍主线程。用它兜住切换事件/窗口快照不同步。
+    private val focusProbe = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "kin-focus-probe").apply { isDaemon = true }
+    }
+    private val focusProbeRunning = AtomicBoolean(false)
+    @Volatile private var lastFocusProbeAtMs = 0L
     private var lastPkg: String = ""
+    private val focusPoll = object : Runnable {
+        override fun run() {
+            if (isInteractive()) probeWindowFocus()
+            main.postDelayed(this, FOCUS_POLL_MS)
+        }
+    }
     // 切换动画期间 windows 可能暂时仍返回旧的最大窗口；保留明确的窗口状态事件包名，
     // 防止旧窗口快照覆盖刚切入的微信等前台应用。
     private var pendingEventPkg: String? = null
@@ -50,6 +63,29 @@ class AppSwitchService : AccessibilityService() {
 
     private fun shouldIgnore(pkg: String): Boolean =
         pkg.isEmpty() || !pkg.contains('.') || pkg in ignore
+
+    /** 通过系统 mFocusedApp 复核当前窗口焦点，最多每秒发起一次，单次命令 1 秒硬超时。 */
+    private fun probeWindowFocus() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastFocusProbeAtMs < 1_000L) return
+        if (!focusProbeRunning.compareAndSet(false, true)) return
+        lastFocusProbeAtMs = now
+        focusProbe.execute {
+            try {
+                val out = RootShell.execTimed(1,
+                    "dumpsys window visible-apps 2>/dev/null | grep -m1 'mFocusedApp='")
+                val pkg = Regex("\\bu\\d+\\s+([A-Za-z][A-Za-z0-9._]+)/")
+                    .find(out)?.groupValues?.getOrNull(1)
+                if (!pkg.isNullOrBlank() && !shouldIgnore(pkg) && pkg != lastPkg && isInteractive()) {
+                    main.post { push(pkg) }
+                }
+            } catch (_: Throwable) {
+                // WMS 取不到时继续使用 AccessibilityEvent/窗口列表，不阻断服务。
+            } finally {
+                focusProbeRunning.set(false)
+            }
+        }
+    }
 
     // 心跳:前台长时间不变时无障碍不再回调,定时重推让 daemon 端推送值保持新鲜(否则 daemon 回退 dumpsys)。
     // 重推前【重新枚举窗口】而不是盲推 lastPkg: 若切换瞬间的事件被漏掉(节流/系统丢事件),
@@ -91,8 +127,10 @@ class AppSwitchService : AccessibilityService() {
         // 服务可能被系统解绑后重连: 先摘旧心跳链/挂起的尾沿补评再挂新的, 保证任意时刻只有一条
         main.removeCallbacks(heartbeat)
         main.removeCallbacks(trailingEval)
+        main.removeCallbacks(focusPoll)
         trailingQueued = false
         main.postDelayed(heartbeat, HEARTBEAT_MS)
+        main.postDelayed(focusPoll, FOCUS_POLL_MS)
     }
 
     private var lastEvalMs = 0L
@@ -188,11 +226,14 @@ class AppSwitchService : AccessibilityService() {
         super.onDestroy()
         main.removeCallbacks(heartbeat)
         main.removeCallbacks(trailingEval)
+        main.removeCallbacks(focusPoll)
         bg.shutdown()
+        focusProbe.shutdownNow()
     }
 
     companion object {
         private const val HEARTBEAT_MS = 2_000L
+        private const val FOCUS_POLL_MS = 1_000L
 
         /** 最近一次焦点包名(无障碍在进程内即时可得, 供通知服务零 root 读取); 服务未启用时为空。 */
         @Volatile var foreground: String = ""
