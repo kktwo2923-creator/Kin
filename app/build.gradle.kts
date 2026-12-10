@@ -55,7 +55,7 @@ android {
         // iOS26 液态玻璃依赖 AGSL RuntimeShader(Android 13+), 不再适配低版本
         minSdk = 33
         targetSdk = 35
-        versionCode = 20215
+        versionCode = 20216
         // Keep the public version fixed until the user requests a version change.
         versionName = "2.2.6"
         vectorDrawables { useSupportLibrary = true }
@@ -170,6 +170,8 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:1.6.10")
     // SukiSU-Ultra 同款顶/底栏模糊 + 液态玻璃 backdrop 引擎 (Miuix KMP)
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.2")
+    // Actual Apache-2.0 Miuix controls for the Miuix preset; COUI has no OEM dependency.
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.2")
 
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
     implementation("com.github.topjohnwu.libsu:service:6.0.0")

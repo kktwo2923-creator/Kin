@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +26,7 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.root.RootShell
 import com.ktwo.cts.service.ForegroundDetector
+import com.ktwo.cts.ui.theme.LocalUiStyle
 import com.ktwo.cts.ui.theme.ThemeMode
 import com.ktwo.cts.ui.theme.UiStyle
 import kotlinx.coroutines.*
@@ -55,8 +56,10 @@ fun AboutSettingScreen(
 
     val themeKey by Prefs.themeModeFlow(ctx).collectAsState(initial = "system")
     val visualTheme by Prefs.visualThemeFlow(ctx).collectAsState(initial = "snow")
-    val uiStyleKey by Prefs.uiStyleFlow(ctx).collectAsState(initial = "glass")
-    var showStyleDialog by remember { mutableStateOf(false) }
+    val uiStyleFlow = remember(ctx) { Prefs.uiStyleFlow(ctx.applicationContext) }
+    val uiStyleKey by uiStyleFlow.collectAsState(initial = null as String?)
+    val uiStyle = uiStyleKey?.let { UiStyle.fromKey(it) }
+    var showStyleDialog by rememberSaveable { mutableStateOf(false) }
     val wallpaperUri by Prefs.wallpaperUriFlow(ctx).collectAsState(initial = "")
     val enableFloatingBar by Prefs.enableFloatingBottomBarFlow(ctx).collectAsState(initial = true)
     val enableFloatingBarBlur by Prefs.enableFloatingBottomBarBlurFlow(ctx)
@@ -153,24 +156,28 @@ fun AboutSettingScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val style = LocalUiStyle.current
+    val miuixScroll = rememberMiuixHeaderScroll()
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.styleHeaderScroll(miuixScroll, scrollBehavior.nestedScrollConnection, style),
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                ),
-            )
+            DesignHeader("设置", expanded = true, onBack = onBack, miuixScroll = miuixScroll) {
+                TopAppBar(
+                    title = { Text("设置") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
         contentWindowInsets = WindowInsets.safeDrawing
             .only(WindowInsetsSides.Horizontal),
@@ -211,7 +218,7 @@ fun AboutSettingScreen(
                 PrefDivider()
                 PrefNavRow(
                     title = "界面风格",
-                    desc = "当前: ${UiStyle.fromKey(uiStyleKey).label} · 仅切换主页布局, 全局保留液态玻璃",
+                    desc = uiStyle?.let { "当前：${it.label} · 对比首页和底栏" } ?: "正在读取当前风格…",
                     onClick = { showStyleDialog = true },
                 )
                 PrefDivider()
@@ -242,27 +249,37 @@ fun AboutSettingScreen(
                         )
                     }) { Text("选择") }
                 }
-                PrefDivider()
-                PrefToggleRow(
-                    title = "悬浮底栏",
-                    desc = "使用 Apple 风格的悬浮底栏",
-                    checked = enableFloatingBar,
-                    onCheckedChange = {
-                        scope.launch { Prefs.setEnableFloatingBottomBar(ctx, it) }
-                    },
-                )
-                AnimatedVisibility(visible = enableFloatingBar) {
-                    Column {
-                        PrefDivider()
-                        PrefToggleRow(
-                            title = "液态玻璃",
-                            desc = "启用悬浮底栏的液态玻璃效果",
-                            checked = enableFloatingBarBlur,
-                            onCheckedChange = {
-                                scope.launch { Prefs.setEnableFloatingBottomBarBlur(ctx, it) }
-                            },
-                        )
+                if (uiStyle?.usesGlass == true) {
+                    PrefDivider()
+                    PrefToggleRow(
+                        title = "悬浮底栏",
+                        desc = "仅适用于液态玻璃和 Metric 仪表盘风格。",
+                        checked = enableFloatingBar,
+                        onCheckedChange = {
+                            scope.launch { Prefs.setEnableFloatingBottomBar(ctx, it) }
+                        },
+                    )
+                    AnimatedVisibility(visible = enableFloatingBar) {
+                        Column {
+                            PrefDivider()
+                            PrefToggleRow(
+                                title = "液态玻璃",
+                                desc = "启用悬浮底栏的液态玻璃效果",
+                                checked = enableFloatingBarBlur,
+                                onCheckedChange = {
+                                    scope.launch { Prefs.setEnableFloatingBottomBarBlur(ctx, it) }
+                                },
+                            )
+                        }
                     }
+                } else if (uiStyle != null) {
+                    PrefDivider()
+                    Text(
+                        "当前风格使用贴底导航。壁纸、悬浮底栏和液态玻璃设置均会保留，切回液态玻璃或 Metric 仪表盘风格时使用。",
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -434,7 +451,7 @@ fun AboutSettingScreen(
                 )
             }
 
-            Spacer(Modifier.height(96.dp))
+            Spacer(Modifier.height(if (style.usesGlass) 96.dp else 28.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()))
         }
     }
 
@@ -443,46 +460,7 @@ fun AboutSettingScreen(
         CellCalibrationDialog(cancelable = true, onDone = { showCalibrate = false })
     }
 
-    // 界面风格单选对话框
     if (showStyleDialog) {
-        AlertDialog(
-            onDismissRequest = { showStyleDialog = false },
-            title = { Text("界面风格") },
-            text = {
-                Column {
-                    UiStyle.entries.forEach { style ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    scope.launch { Prefs.setUiStyle(ctx, style.key) }
-                                    showStyleDialog = false
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = style.key == uiStyleKey,
-                                onClick = {
-                                    scope.launch { Prefs.setUiStyle(ctx, style.key) }
-                                    showStyleDialog = false
-                                },
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(style.label)
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "两种风格均为液态玻璃, 区别仅在主页是否显示仪表盘",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showStyleDialog = false }) { Text("完成") }
-            },
-        )
+        StylePreferenceDialog(currentStyle = uiStyle, onDismiss = { showStyleDialog = false })
     }
 }

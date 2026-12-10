@@ -32,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.Prefs
+import com.ktwo.cts.ui.theme.LocalUiStyle
+import com.ktwo.cts.ui.theme.UiStyle
 
 /** 网格瓦片的数据描述: 一个功能入口。 */
 private data class FeatureItem(
@@ -62,19 +64,24 @@ fun FeaturesScreen(
     val proUnlocked by Prefs.proUnlockedFlow(ctx).collectAsState(initial = false)
     var showOverlaySheet by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val style = LocalUiStyle.current
+    val miuixScroll = rememberMiuixHeaderScroll()
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.styleHeaderScroll(miuixScroll, scrollBehavior.nestedScrollConnection, style),
         containerColor = Color.Transparent,
         topBar = {
-            LargeTopAppBar(
-                title = { Text(kinText("功能", "功能小站")) },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                ),
-            )
+            val title = kinText("功能", "功能小站")
+            DesignHeader(title, expanded = true, miuixScroll = miuixScroll) {
+                LargeTopAppBar(
+                    title = { Text(title) },
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.largeTopAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
     ) { inner ->
@@ -178,7 +185,7 @@ fun FeaturesScreen(
                 ),
             )
 
-            Spacer(Modifier.height(96.dp))
+            Spacer(Modifier.height(if (style.usesGlass) 96.dp else 12.dp))
         }
     }
 
@@ -192,6 +199,10 @@ fun FeaturesScreen(
 private fun FeatureGrid(title: String, items: List<FeatureItem>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionTitle(title)
+        if (LocalUiStyle.current == UiStyle.COUI) {
+            CouiFeatureList(items)
+            return@Column
+        }
         items.chunked(2).forEach { rowItems ->
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Max),
@@ -200,6 +211,40 @@ private fun FeatureGrid(title: String, items: List<FeatureItem>) {
                 rowItems.forEach { item -> FeatureTile(item) }
                 // 奇数个时末行补一个等宽空位, 保持两列对齐。
                 if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CouiFeatureList(items: List<FeatureItem>) {
+    val colors = MaterialTheme.colorScheme
+    TonalCard(Modifier.fillMaxWidth()) {
+        items.forEachIndexed { index, item ->
+            if (index > 0) PrefDivider()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .clickable(enabled = !item.disabled, role = androidx.compose.ui.semantics.Role.Button, onClick = item.onClick)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer) {
+                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                        Icon(item.icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(item.title, style = MaterialTheme.typography.titleMedium)
+                    Text(item.desc, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    if (item.locked) ProBadge()
+                }
+                if (!item.disabled) Icon(
+                    if (item.expands) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null, tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

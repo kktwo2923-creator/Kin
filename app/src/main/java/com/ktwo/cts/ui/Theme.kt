@@ -1,14 +1,21 @@
 package com.ktwo.cts.ui.theme
 
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColors
+import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColors
 
 // 同 SukiSU-Ultra ui/theme/Theme.kt 的效果开关 CompositionLocal
 val LocalEnableFloatingBottomBar = staticCompositionLocalOf { false }
@@ -99,9 +106,10 @@ fun AppTheme(
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> sysDark
     }
-    // 全风格统一液态玻璃配色: uiStyle 只决定主页是否显示 Metric 仪表盘布局, 不再切换配色。
     val base = if (dark) DarkScheme else LightScheme
-    val scheme: ColorScheme = if (!snowTheme) base else if (dark) base.copy(
+    val design = uiStyle.designColors(dark, snowTheme)
+    val scheme: ColorScheme = if (design != null) design.material(base)
+    else if (!snowTheme) base else if (dark) base.copy(
         primary = Color(0xFF38CFFF), onPrimary = Color(0xFF002F42),
         primaryContainer = Color(0xFF004C70), onPrimaryContainer = Color(0xFFD8F5FF),
         secondary = Color(0xFFFF80BD), onSecondary = Color(0xFF4E0028),
@@ -123,11 +131,29 @@ fun AppTheme(
         surfaceContainer = Color(0xFFF8FBFE), surfaceContainerHigh = Color(0xFFECF4FA),
         surfaceContainerHighest = Color(0xFFE3F0F8), outlineVariant = Color(0xFFCDDFEA),
     )
+    val miuix = remember(uiStyle, dark, snowTheme) {
+        if (uiStyle == UiStyle.MIUIX && design != null) design.nativeMiuix(dark)
+        else if (dark) miuixDarkColors() else miuixLightColors()
+    }
+    val normalIndication = LocalIndication.current
+    val normalOverscroll = LocalOverscrollFactory.current
     CompositionLocalProvider(
         LocalDarkMode provides dark,
         LocalSnowTheme provides snowTheme,
         LocalUiStyle provides uiStyle,
     ) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        // Keep the same composition slot on every style: no lost route, draft or ongoing work.
+        MiuixTheme(colors = miuix) {
+            val indication = if (uiStyle == UiStyle.MIUIX) LocalIndication.current else normalIndication
+            val overscroll = if (uiStyle == UiStyle.MIUIX) LocalOverscrollFactory.current else normalOverscroll
+            MaterialTheme(colorScheme = scheme, typography = uiStyle.designTypography, shapes = uiStyle.designShapes) {
+                CompositionLocalProvider(
+                    LocalIndication provides if (uiStyle == UiStyle.MIUIX) indication else LocalIndication.current,
+                    LocalOverscrollFactory provides overscroll,
+                    LocalContentColor provides if (uiStyle.usesGlass) LocalContentColor.current else scheme.onBackground,
+                    content = content,
+                )
+            }
+        }
     }
 }

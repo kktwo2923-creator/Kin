@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.ktwo.cts.BuildConfig
 import com.ktwo.cts.R
+import com.ktwo.cts.ui.theme.LocalUiStyle
+import com.ktwo.cts.ui.theme.isInDarkTheme
 
 private data class LinkInfo(val icon: ImageVector, val title: String, val url: String)
 
@@ -87,7 +89,8 @@ fun AboutScreen(
     onOpenActivity: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val style = LocalUiStyle.current
+    val dark = if (style.usesGlass) androidx.compose.foundation.isSystemInDarkTheme() else isInDarkTheme()
 
     // 头部渐变色: 夜间蓝紫 → 粉紫, 白天蓝 → 青
     val gradientColors = remember(dark) {
@@ -106,13 +109,16 @@ fun AboutScreen(
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text(kinText("关于", "关于我")) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                ),
-            )
+            val title = kinText("关于", "关于我")
+            DesignHeader(title, expanded = false) {
+                TopAppBar(
+                    title = { Text(title) },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
         contentWindowInsets = WindowInsets.safeDrawing
             .only(WindowInsetsSides.Horizontal),
@@ -257,7 +263,7 @@ fun AboutScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Spacer(Modifier.height(120.dp))
+                Spacer(Modifier.height(if (style.usesGlass) 120.dp else 20.dp))
             }
         }
     }

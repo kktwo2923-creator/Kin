@@ -22,6 +22,7 @@ import com.ktwo.cts.data.Mode
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.root.RootShell
 import com.ktwo.cts.service.ScheduleService
+import com.ktwo.cts.ui.theme.LocalUiStyle
 import kotlinx.coroutines.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,20 +63,22 @@ fun HomeScreen() {
     }
 
     val working = isRoot && moduleInstalled && enabled
-
+    val style = LocalUiStyle.current
+    val miuixScroll = rememberMiuixHeaderScroll()
 
     Scaffold(
+        modifier = Modifier.styleHeaderScroll(miuixScroll, null, style),
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text("OnePlus V Pro", fontWeight = FontWeight.Bold)
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                ),
-            )
+            DesignHeader("OnePlus V Pro", expanded = true, miuixScroll = miuixScroll) {
+                TopAppBar(
+                    title = { Text("OnePlus V Pro", fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
         contentWindowInsets = WindowInsets.safeDrawing
             .only(WindowInsetsSides.Horizontal),
@@ -117,8 +120,9 @@ fun HomeScreen() {
                     if (enabled) add("运行中" to true) else add("已停止" to false)
                 },
                 trailing = {
-                    Switch(
+                    KinToggle(
                         checked = enabled,
+                        label = if (style.usesGlass) null else "调度接管",
                         onCheckedChange = { on ->
                             scope.launch {
                                 Prefs.setEnabled(ctx, on)
@@ -160,7 +164,7 @@ fun HomeScreen() {
                 )
             )
 
-            Spacer(Modifier.height(96.dp))
+            Spacer(Modifier.height(if (style.usesGlass) 96.dp else 12.dp))
         }
     }
 }

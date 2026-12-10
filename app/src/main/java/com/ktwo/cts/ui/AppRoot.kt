@@ -4,8 +4,10 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
@@ -38,6 +40,7 @@ import com.ktwo.cts.ui.threadalloc.ThreadAllocScreen
 import com.ktwo.cts.ui.threadalloc.ThreadRulesScreen
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
+import com.ktwo.cts.ui.theme.LocalUiStyle
 import com.ktwo.cts.updater.UpdateAvailableDialog
 import com.ktwo.cts.updater.UpdateChecker
 import com.ktwo.cts.updater.UpdateScreen
@@ -80,19 +83,20 @@ fun AppRoot() {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val curRoute = entry?.destination?.hierarchy
-    val hazeState = remember { HazeState() }
+    val style = LocalUiStyle.current
+    val hazeState = if (style.usesGlass) remember { HazeState() } else null
     val ctx = LocalContext.current
     val view = LocalView.current
     val wallpaperUri by Prefs.wallpaperUriFlow(ctx).collectAsState(initial = "")
 
     val enableFloatingBottomBar = LocalEnableFloatingBottomBar.current
-    val enableFloatingBottomBarBlur = LocalEnableFloatingBottomBarBlur.current
+    val needsCapture = style.needsNavigationBackdrop(enableFloatingBottomBar, LocalEnableFloatingBottomBarBlur.current)
     val surfaceColor = MaterialTheme.colorScheme.surface
-    // 同 SukiSU MainScreen: backdrop 供悬浮底栏液态玻璃折射(整页内容+壁纸)
-    val backdrop = rememberLayerBackdrop {
+    // Glass floating mode needs this object even with blur off; attach capture only with blur on.
+    val backdrop = if (style.usesGlass && enableFloatingBottomBar) rememberLayerBackdrop {
         drawRect(surfaceColor)
         drawContent()
-    }
+    } else null
 
     // 付费解锁态: App 启动时从 License 同步一次(root/网络在 IO 线程), 之后 UI 秒读 Prefs 缓存。
     val proUnlocked by Prefs.proUnlockedFlow(ctx).collectAsState(initial = false)
@@ -231,23 +235,24 @@ fun AppRoot() {
                     }
                 }
             }
-        ) { _ ->
+        ) { bars ->
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(
-                        if (enableFloatingBottomBar && enableFloatingBottomBarBlur)
-                            Modifier.layerBackdrop(backdrop)
+                        if (needsCapture && backdrop != null) Modifier.layerBackdrop(backdrop)
                         else Modifier
                     )
             ) {
-                WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)
+                if (hazeState != null) WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)
+                else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
 
-                // 淡入淡出过渡;整页缩放会反复重算模糊导致卡顿
+                // Same NavHost and route state. Only opaque docked bars reserve layout space.
                 NavHost(
                     navController = nav,
                     startDestination = "home",
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = if (style.usesGlass || hideBottomBar) Modifier.fillMaxSize()
+                               else Modifier.fillMaxSize().padding(bottom = bars.calculateBottomPadding()),
                     enterTransition = { fadeIn(tween(140)) },
                     exitTransition = { fadeOut(tween(140)) },
                     popEnterTransition = { fadeIn(tween(140)) },

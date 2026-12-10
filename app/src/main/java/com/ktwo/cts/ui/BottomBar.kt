@@ -29,15 +29,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
+import com.ktwo.cts.ui.theme.LocalUiStyle
+import com.ktwo.cts.ui.theme.UiStyle
 import top.yukonga.miuix.kmp.blur.Backdrop
 
 @Composable
 fun BottomBar(
-    backdrop: Backdrop,
+    backdrop: Backdrop?,
     items: List<Pair<String, ImageVector>>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
 ) {
+    when (LocalUiStyle.current) {
+        UiStyle.MIUIX -> {
+            MiuixBottomBar(items, selectedIndex, onSelect)
+            return
+        }
+        UiStyle.COUI -> {
+            CouiBottomBar(items, selectedIndex, onSelect)
+            return
+        }
+        UiStyle.GLASS, UiStyle.METRIC -> Unit
+    }
+
     val enableFloatingBottomBar = LocalEnableFloatingBottomBar.current
     val enableFloatingBottomBarBlur = LocalEnableFloatingBottomBarBlur.current
     val selected by rememberUpdatedState(selectedIndex)
@@ -68,7 +82,7 @@ fun BottomBar(
                     ),
                 selectedIndex = { selected },
                 onSelected = onSelect,
-                backdrop = backdrop,
+                backdrop = requireNotNull(backdrop),
                 tabsCount = items.size,
                 isBlurEnabled = enableFloatingBottomBarBlur,
             ) {

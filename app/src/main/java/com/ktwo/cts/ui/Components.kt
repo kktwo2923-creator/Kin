@@ -7,7 +7,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import com.ktwo.cts.ui.theme.LocalUiStyle
+import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.groupInset
 import com.ktwo.cts.ui.theme.isInDarkTheme
+import com.ktwo.cts.ui.theme.panelCorner
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -50,6 +54,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
+import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -217,6 +228,12 @@ fun GlassSurface(
     cornerDp: Dp = 26.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val style = LocalUiStyle.current
+    if (!style.usesGlass) {
+        val fill = if (tint == Color.Unspecified) MaterialTheme.colorScheme.surface else tint
+        Box(modifier.clip(shape).background(fill.copy(alpha = 1f)), content = content)
+        return
+    }
     val hazeState = LocalHazeState.current
     val cornerPx = with(LocalDensity.current) { cornerDp.toPx() }
     // tint 仅调用方显式传入(语义色)时染色;否则用中性白/深灰
@@ -280,7 +297,7 @@ fun GlassSurface(
     }
 }
 
-/** 大圆角玻璃卡片(替代原 Tonal 卡片,接口保持兼容)。默认中性白/深灰玻璃(iOS26),不吃主题色。 */
+/** Shared panel. It chooses the real Miuix card, COUI solid surface, or the legacy glass. */
 @Composable
 fun TonalCard(
     modifier: Modifier = Modifier,
@@ -289,9 +306,29 @@ fun TonalCard(
                           else contentColorFor(color),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    GlassSurface(modifier = modifier, tint = color) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
-            Column(content = content)
+    val style = LocalUiStyle.current
+    val scheme = MaterialTheme.colorScheme
+    val fill = if (color == Color.Unspecified) scheme.surface else color
+    when (style) {
+        UiStyle.MIUIX -> MiuixCard(
+            modifier = modifier,
+            cornerRadius = style.panelCorner,
+            colors = MiuixCardDefaults.defaultColors(color = fill, contentColor = contentColor),
+        ) {
+            val column = this
+            CompositionLocalProvider(LocalContentColor provides contentColor) { column.content() }
+        }
+        UiStyle.COUI -> Surface(
+            modifier = modifier,
+            color = fill,
+            contentColor = contentColor,
+            shape = RoundedCornerShape(style.panelCorner),
+            border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant),
+        ) { Column(content = content) }
+        UiStyle.GLASS, UiStyle.METRIC -> GlassSurface(modifier = modifier, tint = color) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                Column(content = content)
+            }
         }
     }
 }
@@ -446,12 +483,15 @@ fun InfoCard(title: String, rows: List<Pair<String, String>>) {
 /** 分区标题 */
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    val style = LocalUiStyle.current
     Text(
         text,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
+        style = if (style == UiStyle.COUI) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+        fontWeight = if (style == UiStyle.MIUIX) FontWeight.SemiBold else FontWeight.Bold,
+        color = if (style == UiStyle.MIUIX) MaterialTheme.colorScheme.onSurfaceVariant
+                else if (style == UiStyle.COUI) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+        modifier = if (style.usesGlass) modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
+                   else modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp).semantics { heading() },
     )
 }
 
@@ -472,7 +512,8 @@ fun PrefGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
 /** 组内分隔线, 两侧 16dp 缩进, 与行内距对齐。 */
 @Composable
 fun PrefDivider() {
-    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+    val style = LocalUiStyle.current
+    HorizontalDivider(Modifier.padding(horizontal = style.groupInset))
 }
 
 /** 开关行: 标题 + 说明 + Switch, 行自带内距。 */
@@ -481,10 +522,11 @@ fun PrefToggleRow(
     title: String, desc: String,
     checked: Boolean, onCheckedChange: (Boolean) -> Unit,
 ) {
+    val style = LocalUiStyle.current
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = style.groupInset, vertical = if (style == UiStyle.COUI) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -496,7 +538,21 @@ fun PrefToggleRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        KinToggle(checked = checked, onCheckedChange = onCheckedChange, label = if (style.usesGlass) null else title)
+    }
+}
+
+@Composable
+internal fun KinToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: String? = null) {
+    val style = LocalUiStyle.current
+    val labelModifier = if (label == null) Modifier else Modifier.semantics {
+        this.contentDescription = label
+    }
+    if (style == UiStyle.MIUIX) {
+        MiuixSwitch(checked = checked, onCheckedChange = onCheckedChange,
+            modifier = labelModifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp))
+    } else {
+        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = labelModifier)
     }
 }
 
@@ -507,11 +563,12 @@ fun PrefNavRow(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
+    val style = LocalUiStyle.current
+    val row = Modifier.fillMaxWidth()
     Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+        (if (style.usesGlass) row.clickable(onClick = onClick)
+         else row.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick))
+            .padding(horizontal = style.groupInset, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
