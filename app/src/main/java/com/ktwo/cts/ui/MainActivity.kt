@@ -5,23 +5,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.ktwo.cts.BuildConfig
+import com.ktwo.cts.data.KinAppearance
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.license.KinActivity
 import com.ktwo.cts.license.License
 import com.ktwo.cts.root.RootShell
 import com.ktwo.cts.service.NotifyService
 import com.ktwo.cts.ui.theme.AppTheme
+import com.ktwo.cts.ui.theme.LocalDarkMode
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.ktwo.cts.ui.theme.ThemeMode
 import com.ktwo.cts.ui.theme.UiStyle
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -56,17 +62,26 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val ctx = LocalContext.current
-            val themeKey by Prefs.themeModeFlow(ctx).collectAsState(initial = "system")
-            val styleKey by Prefs.uiStyleFlow(ctx).collectAsState(initial = "glass")
-            val enableFloatingBar by Prefs.enableFloatingBottomBarFlow(ctx)
-                .collectAsState(initial = true)
-            val enableFloatingBarBlur by Prefs.enableFloatingBottomBarBlurFlow(ctx)
-                .collectAsState(initial = true)
-            val visualTheme by Prefs.visualThemeFlow(ctx).collectAsState(initial = "snow")
-            AppTheme(mode = ThemeMode.fromKey(themeKey), uiStyle = UiStyle.fromKey(styleKey), snowTheme = visualTheme == "snow") {
+            val appearanceFlow = remember(ctx) { Prefs.appearanceFlow(ctx) }
+            val appearance by appearanceFlow.collectAsStateWithLifecycle(initialValue = KinAppearance())
+            AppTheme(
+                mode = ThemeMode.fromKey(appearance.mode),
+                uiStyle = UiStyle.fromKey(appearance.style),
+                snowTheme = appearance.visual == "snow",
+                appearance = appearance,
+            ) {
+                val dark = LocalDarkMode.current
+                // Activity's edge-to-edge callback can reapply system defaults after a config change.
+                val configuration = LocalConfiguration.current
+                LaunchedEffect(dark, configuration) {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
                 CompositionLocalProvider(
-                    LocalEnableFloatingBottomBar provides enableFloatingBar,
-                    LocalEnableFloatingBottomBarBlur provides enableFloatingBarBlur,
+                    LocalEnableFloatingBottomBar provides appearance.floating,
+                    LocalEnableFloatingBottomBarBlur provides appearance.glass,
                 ) {
                     ProvideKinLanguage {
                         // 捐赠版:授权门(未激活→激活页);公益版:直接进入主界面

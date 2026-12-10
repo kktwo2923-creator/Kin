@@ -1,13 +1,10 @@
-// 关于 tab 下的「设置」子页 — 对齐 OShin about_setting.kt 模式:
-// 独立全屏页, 收 App 级偏好(外观/检测更新入口/文档) + 功能行为开关(常规/电池/采样/权限)。
+// 关于下的常规设置；主题设置独立导航，设备行为保持在这里。
 package com.ktwo.cts.ui
 
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,12 +23,10 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,8 +34,6 @@ import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.root.RootShell
 import com.ktwo.cts.service.ForegroundDetector
 import com.ktwo.cts.ui.theme.LocalUiStyle
-import com.ktwo.cts.ui.theme.ThemeMode
-import com.ktwo.cts.ui.theme.UiStyle
 import kotlinx.coroutines.*
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -50,20 +43,10 @@ fun AboutSettingScreen(
     onOpenUpdate: () -> Unit = {},
     onOpenDocs: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenTheme: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    val themeKey by Prefs.themeModeFlow(ctx).collectAsState(initial = "system")
-    val visualTheme by Prefs.visualThemeFlow(ctx).collectAsState(initial = "snow")
-    val uiStyleFlow = remember(ctx) { Prefs.uiStyleFlow(ctx.applicationContext) }
-    val uiStyleKey by uiStyleFlow.collectAsState(initial = null as String?)
-    val uiStyle = uiStyleKey?.let { UiStyle.fromKey(it) }
-    var showStyleDialog by rememberSaveable { mutableStateOf(false) }
-    val wallpaperUri by Prefs.wallpaperUriFlow(ctx).collectAsState(initial = "")
-    val enableFloatingBar by Prefs.enableFloatingBottomBarFlow(ctx).collectAsState(initial = true)
-    val enableFloatingBarBlur by Prefs.enableFloatingBottomBarBlurFlow(ctx)
-        .collectAsState(initial = true)
 
     // —— 常规/电池/采样/权限(功能行为开关, 与 OShin 设置子页对齐) ——
     val autostart by Prefs.autostartFlow(ctx).collectAsState(initial = true)
@@ -137,24 +120,6 @@ fun AboutSettingScreen(
     // 会一直停在上面的占位初值(比如 Root 明明没授权也显示"已授权")。
     LaunchedEffect(Unit) { refreshPerms() }
 
-    // 把选中图片复制到 App 私有目录存绝对路径,避免临时 content URI 重启失效
-    val pickWallpaper = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dst = java.io.File(ctx.filesDir, "wallpaper.jpg")
-                    ctx.contentResolver.openInputStream(uri)?.use { ins ->
-                        dst.outputStream().use { ins.copyTo(it) }
-                    }
-                    dst.absolutePath
-                }.getOrNull()
-            }
-            if (saved != null) Prefs.setWallpaperUri(ctx, saved)
-        }
-    }
-
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val style = LocalUiStyle.current
     val miuixScroll = rememberMiuixHeaderScroll()
@@ -190,97 +155,10 @@ fun AboutSettingScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // —— 外观(对齐 OShin about_setting 的 App 级偏好) ——
             PrefGroup("外观") {
+                AppearanceEntry(onOpenTheme)
+                PrefDivider()
                 KinLanguagePreference()
-                PrefDivider()
-                PrefChipsRow(title = "视觉主题", desc = null) {
-                    listOf("default" to "默认", "snow" to "K2娘").forEach { (key, label) ->
-                        FilterChip(
-                            selected = visualTheme == key,
-                            onClick = { scope.launch { Prefs.setVisualTheme(ctx, key) } },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                PrefDivider()
-                PrefChipsRow(title = "主题", desc = null) {
-                    val cur = ThemeMode.fromKey(themeKey)
-                    ThemeMode.entries.forEach { tm ->
-                        FilterChip(
-                            selected = tm == cur,
-                            onClick = { scope.launch { Prefs.setThemeMode(ctx, tm.key) } },
-                            label = { Text(tm.label) },
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                    }
-                }
-                PrefDivider()
-                PrefNavRow(
-                    title = "界面风格",
-                    desc = uiStyle?.let { "当前：${it.label} · 对比首页和底栏" } ?: "正在读取当前风格…",
-                    onClick = { showStyleDialog = true },
-                )
-                PrefDivider()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("自定义壁纸", fontWeight = FontWeight.Medium)
-                        Text(
-                            if (wallpaperUri.isBlank()) "当前: 默认渐变" else "当前: 自定义图片",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (wallpaperUri.isNotBlank()) {
-                        TextButton(onClick = { scope.launch { Prefs.setWallpaperUri(ctx, "") } }) {
-                            Text("重置")
-                        }
-                    }
-                    FilledTonalButton(onClick = {
-                        pickWallpaper.launch(
-                            PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageOnly
-                            )
-                        )
-                    }) { Text("选择") }
-                }
-                if (uiStyle?.usesGlass == true) {
-                    PrefDivider()
-                    PrefToggleRow(
-                        title = "悬浮底栏",
-                        desc = "仅适用于液态玻璃和 Metric 仪表盘风格。",
-                        checked = enableFloatingBar,
-                        onCheckedChange = {
-                            scope.launch { Prefs.setEnableFloatingBottomBar(ctx, it) }
-                        },
-                    )
-                    AnimatedVisibility(visible = enableFloatingBar) {
-                        Column {
-                            PrefDivider()
-                            PrefToggleRow(
-                                title = "液态玻璃",
-                                desc = "启用悬浮底栏的液态玻璃效果",
-                                checked = enableFloatingBarBlur,
-                                onCheckedChange = {
-                                    scope.launch { Prefs.setEnableFloatingBottomBarBlur(ctx, it) }
-                                },
-                            )
-                        }
-                    }
-                } else if (uiStyle != null) {
-                    PrefDivider()
-                    Text(
-                        "当前风格使用贴底导航。壁纸、悬浮底栏和液态玻璃设置均会保留，切回液态玻璃或 Metric 仪表盘风格时使用。",
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
 
             // —— 常规(服务行为开关) ——
@@ -460,7 +338,20 @@ fun AboutSettingScreen(
         CellCalibrationDialog(cancelable = true, onDone = { showCalibrate = false })
     }
 
-    if (showStyleDialog) {
-        StylePreferenceDialog(currentStyle = uiStyle, onDismiss = { showStyleDialog = false })
+
+}
+
+@Composable
+private fun AppearanceEntry(onOpenTheme: () -> Unit) {
+    val summary = "预览、界面风格、配色、背景和底栏"
+    if (LocalUiStyle.current == com.ktwo.cts.ui.theme.UiStyle.MIUIX) {
+        top.yukonga.miuix.kmp.preference.ArrowPreference(
+            title = "主题设置", summary = summary, onClick = onOpenTheme,
+            modifier = Modifier.heightIn(min = 48.dp),
+            startAction = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null,
+                modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) },
+        )
+    } else {
+        PrefNavRow("主题设置", summary, Icons.Outlined.AutoAwesome, onOpenTheme)
     }
 }

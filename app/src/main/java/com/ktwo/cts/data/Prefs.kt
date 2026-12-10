@@ -101,6 +101,26 @@ object Prefs {
         ctx.dataStore.edit { it[WALLPAPER_KEY] = uri }
     }
 
+    fun appearanceFlow(context: Context): Flow<KinAppearance> = KinThemePrefs.observe(
+        context.dataStore, UI_STYLE_KEY, THEME_KEY, VISUAL_THEME_KEY, WALLPAPER_KEY,
+        ENABLE_FLOATING_BAR_KEY, ENABLE_FLOATING_BAR_BLUR_KEY,
+    )
+
+    suspend fun setThemeMonet(context: Context, enabled: Boolean) =
+        KinThemePrefs.setMonet(context.dataStore, enabled)
+
+    suspend fun setThemeSeed(context: Context, seed: ThemeSeed) =
+        KinThemePrefs.setSeed(context.dataStore, seed)
+
+    suspend fun setThemePalette(context: Context, palette: ThemePalette) =
+        KinThemePrefs.setPalette(context.dataStore, palette)
+
+    suspend fun setMiuixNavigation(context: Context, navigation: ThemeNavigation) =
+        KinThemePrefs.setNavigation(context.dataStore, navigation)
+
+    suspend fun setMiuixWallpaper(context: Context, enabled: Boolean) =
+        KinThemePrefs.setWallpaper(context.dataStore, enabled)
+
     fun enabledFlow(ctx: Context): Flow<Boolean> =
         ctx.dataStore.data.map { it[ENABLED_KEY] ?: true }
     suspend fun enabled(ctx: Context): Boolean =

@@ -47,17 +47,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ktwo.cts.ui.theme.LocalDarkMode
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar as MiuixFloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBar as MiuixNavigationBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val BottomBarSafeSides = WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
 private val MinTabTarget = 48.dp
 private val CouiTabShape = RoundedCornerShape(14.dp)
-// Darkened/lightened Miuix blue for 12sp text contrast on the respective native surfaces.
-private val MiuixSelectedLight = Color(0xFF005EC9)
-private val MiuixSelectedDark = Color(0xFF79AAFF)
-
 @Composable
 internal fun MiuixBottomBar(
     items: List<Pair<String, ImageVector>>,
@@ -66,7 +62,7 @@ internal fun MiuixBottomBar(
 ) {
     val colors = MiuixTheme.colorScheme
     val surface = colors.surface.copy(alpha = 1f)
-    val selectedColor = if (LocalDarkMode.current) MiuixSelectedDark else MiuixSelectedLight
+    val selectedColor = colors.primary
     val idleColor = colors.onSurfaceVariantSummary.compositeOver(surface)
 
     // Keep the edge-to-edge area solid while the official bar's content avoids system UI.
@@ -102,6 +98,46 @@ internal fun MiuixBottomBar(
                     verticalPadding = 8.dp,
                     onClick = { onSelect(index) },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MiuixFloatingBar(
+    items: List<Pair<String, ImageVector>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        if (maxWidth < 248.dp) {
+            // Give up decorative gutters before reducing the four 48dp targets.
+            MiuixBottomBar(items, selectedIndex, onSelect)
+        } else {
+            val width = minOf(maxWidth - 24.dp, 368.dp)
+            MiuixFloatingNavigationBar(
+                color = colors.surfaceContainer, showDivider = true,
+                shadowElevation = 6.dp, defaultWindowInsetsPadding = false,
+            ) {
+                Row(
+                    Modifier.sizeIn(maxWidth = width - 24.dp).fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items.forEachIndexed { index, (label, icon) ->
+                        val selected = index == selectedIndex
+                        SolidNavigationTab(
+                            modifier = Modifier.weight(1f).fillMaxHeight(), label = label, icon = icon,
+                            selected = selected, contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariantSummary,
+                            containerColor = if (selected) colors.primaryContainer else Color.Transparent,
+                            shape = RoundedCornerShape(14.dp),
+                            labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                            iconSize = 22.dp, minHeight = 56.dp, verticalPadding = 6.dp,
+                            onClick = { onSelect(index) },
+                        )
+                    }
+                }
             }
         }
     }

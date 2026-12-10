@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.ktwo.cts.data.KinAppearance
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColors
 import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColors
@@ -98,17 +99,14 @@ fun AppTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
     uiStyle: UiStyle = UiStyle.GLASS,
     snowTheme: Boolean = false,
+    appearance: KinAppearance = KinAppearance(),
     content: @Composable () -> Unit,
 ) {
-    val sysDark = isSystemInDarkTheme()
-    val dark = when (mode) {
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-        ThemeMode.SYSTEM -> sysDark
-    }
+    val dark = mode.resolveDark(isSystemInDarkTheme())
+    val monet = uiStyle.usesMonet(appearance)
     val base = if (dark) DarkScheme else LightScheme
     val design = uiStyle.designColors(dark, snowTheme)
-    val scheme: ColorScheme = if (design != null) design.material(base)
+    val fallback: ColorScheme = if (design != null) design.material(base)
     else if (!snowTheme) base else if (dark) base.copy(
         primary = Color(0xFF38CFFF), onPrimary = Color(0xFF002F42),
         primaryContainer = Color(0xFF004C70), onPrimaryContainer = Color(0xFFD8F5FF),
@@ -135,15 +133,18 @@ fun AppTheme(
         if (uiStyle == UiStyle.MIUIX && design != null) design.nativeMiuix(dark)
         else if (dark) miuixDarkColors() else miuixLightColors()
     }
+    val controller = rememberMiuixController(mode, dark, monet, appearance, miuix)
     val normalIndication = LocalIndication.current
     val normalOverscroll = LocalOverscrollFactory.current
     CompositionLocalProvider(
         LocalDarkMode provides dark,
         LocalSnowTheme provides snowTheme,
         LocalUiStyle provides uiStyle,
+        LocalKinAppearance provides appearance,
     ) {
         // Keep the same composition slot on every style: no lost route, draft or ongoing work.
-        MiuixTheme(colors = miuix) {
+        MiuixTheme(controller = controller) {
+            val scheme = if (monet) MiuixTheme.colorScheme.toMaterialMonet(base, dark) else fallback
             val indication = if (uiStyle == UiStyle.MIUIX) LocalIndication.current else normalIndication
             val overscroll = if (uiStyle == UiStyle.MIUIX) LocalOverscrollFactory.current else normalOverscroll
             MaterialTheme(colorScheme = scheme, typography = uiStyle.designTypography, shapes = uiStyle.designShapes) {

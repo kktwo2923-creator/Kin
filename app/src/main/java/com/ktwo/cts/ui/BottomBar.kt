@@ -27,10 +27,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
+import com.ktwo.cts.ui.theme.BarPresentation
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
+import com.ktwo.cts.ui.theme.LocalKinAppearance
 import com.ktwo.cts.ui.theme.LocalUiStyle
-import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.barPresentation
 import top.yukonga.miuix.kmp.blur.Backdrop
 
 @Composable
@@ -40,20 +41,25 @@ fun BottomBar(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
 ) {
-    when (LocalUiStyle.current) {
-        UiStyle.MIUIX -> {
+    val bar = LocalKinAppearance.current.barPresentation(LocalUiStyle.current)
+    when (bar) {
+        BarPresentation.MIUIX_DOCKED -> {
             MiuixBottomBar(items, selectedIndex, onSelect)
             return
         }
-        UiStyle.COUI -> {
+        BarPresentation.MIUIX_FLOATING -> {
+            MiuixFloatingBar(items, selectedIndex, onSelect)
+            return
+        }
+        BarPresentation.COUI -> {
             CouiBottomBar(items, selectedIndex, onSelect)
             return
         }
-        UiStyle.GLASS, UiStyle.METRIC -> Unit
+        else -> Unit
     }
 
-    val enableFloatingBottomBar = LocalEnableFloatingBottomBar.current
-    val enableFloatingBottomBarBlur = LocalEnableFloatingBottomBarBlur.current
+    val enableFloatingBottomBar = bar != BarPresentation.LEGACY_DOCKED
+    val enableFloatingBottomBarBlur = bar == BarPresentation.MIUIX_GLASS || LocalEnableFloatingBottomBarBlur.current
     val selected by rememberUpdatedState(selectedIndex)
 
     if (!enableFloatingBottomBar) {
@@ -92,17 +98,20 @@ fun BottomBar(
                         // 源码为 76.dp(4 个页签); CTS 有 5 个页签, 收窄防小屏溢出
                         modifier = Modifier.defaultMinSize(minWidth = 64.dp),
                     ) {
+                        val nativeGlass = bar == BarPresentation.MIUIX_GLASS
+                        val tint = if (nativeGlass && selectedIndex == index) MaterialTheme.colorScheme.primary
+                                   else MaterialTheme.colorScheme.onSurface
                         Icon(
                             imageVector = icon,
-                            contentDescription = label,
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            contentDescription = if (nativeGlass) null else label,
+                            tint = tint,
                             modifier = Modifier.size(24.dp),
                         )
                         Text(
                             text = label,
                             fontSize = 11.sp,
                             lineHeight = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = tint,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Visible,

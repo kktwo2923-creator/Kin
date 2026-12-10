@@ -38,9 +38,14 @@ import com.ktwo.cts.ui.governor.GovernorParamsScreen
 import com.ktwo.cts.ui.process.ProcessScreen
 import com.ktwo.cts.ui.threadalloc.ThreadAllocScreen
 import com.ktwo.cts.ui.threadalloc.ThreadRulesScreen
-import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
-import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
+import com.ktwo.cts.ui.theme.BarPresentation
+import com.ktwo.cts.ui.theme.LocalKinAppearance
 import com.ktwo.cts.ui.theme.LocalUiStyle
+import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.barPresentation
+import com.ktwo.cts.ui.theme.capturesNavigationBackdrop
+import com.ktwo.cts.ui.theme.displayedWallpaper
+import com.ktwo.cts.ui.theme.miuixWallpaperOverlayAlpha
 import com.ktwo.cts.updater.UpdateAvailableDialog
 import com.ktwo.cts.updater.UpdateChecker
 import com.ktwo.cts.updater.UpdateScreen
@@ -72,7 +77,7 @@ private val FEATURE_SUBROUTES = setOf("monitor", "records", "apps", "cpu", "auto
 private const val ACTIVITY_ROUTE = "activity"
 private val FULLSCREEN_ROUTES =
     setOf(
-        "about_setting", "automode", "apps", "pro", ACTIVITY_ROUTE, "kin_ai?survey={survey}", "fpsrecord",
+        "about_setting", "theme_settings", "automode", "apps", "pro", ACTIVITY_ROUTE, "kin_ai?survey={survey}", "fpsrecord",
         "fpsrecord_detail/{id}", "fpsrecord_thread/{id}", "process", "threadalloc",
         "threadalloc_rules", "governor", "docs", "coloros", "update",
         "smartpolicy?survey={survey}",
@@ -87,13 +92,13 @@ fun AppRoot() {
     val hazeState = if (style.usesGlass) remember { HazeState() } else null
     val ctx = LocalContext.current
     val view = LocalView.current
-    val wallpaperUri by Prefs.wallpaperUriFlow(ctx).collectAsState(initial = "")
-
-    val enableFloatingBottomBar = LocalEnableFloatingBottomBar.current
-    val needsCapture = style.needsNavigationBackdrop(enableFloatingBottomBar, LocalEnableFloatingBottomBarBlur.current)
+    val appearance = LocalKinAppearance.current
+    val bar = appearance.barPresentation(style)
+    val needsCapture = appearance.capturesNavigationBackdrop(style)
+    val wallpaperUri = appearance.displayedWallpaper(style)
     val surfaceColor = MaterialTheme.colorScheme.surface
-    // Glass floating mode needs this object even with blur off; attach capture only with blur on.
-    val backdrop = if (style.usesGlass && enableFloatingBottomBar) rememberLayerBackdrop {
+    // The old floating navigation also requires an object without attaching blur.
+    val backdrop = if (needsCapture || bar == BarPresentation.LEGACY_FLOATING) rememberLayerBackdrop {
         drawRect(surfaceColor)
         drawContent()
     } else null
@@ -245,7 +250,9 @@ fun AppRoot() {
                     )
             ) {
                 if (hazeState != null) WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)
-                else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                else if (style == UiStyle.MIUIX && wallpaperUri.isNotBlank()) {
+                    MiuixWallpaperBackground(wallpaperUri, appearance.miuixWallpaperOverlayAlpha)
+                } else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
 
                 // Same NavHost and route state. Only opaque docked bars reserve layout space.
                 NavHost(
@@ -278,10 +285,11 @@ fun AppRoot() {
                     composable("monitor")  { AutoMonitorScreen() }
                     composable("records")  { RecordsScreen() }
                     composable("logs")     { LogScreen() }
-                    // 关于 tab(底栏第4个): OShin 风格主页, 承载版本/链接/检查更新/设置入口
+                    // 关于：产品身份、版本和原有工具入口。
                     composable("about") {
                         AboutScreen(
                             onOpenSetting = { nav.navigate("about_setting") },
+                            onOpenTheme = { nav.navigate("theme_settings") { launchSingleTop = true } },
                             onOpenPro = { nav.navigate("pro") },
                             onOpenDocs = { nav.navigate("docs") },
                             onOpenUpdate = { nav.navigate("update") },
@@ -293,10 +301,12 @@ fun AppRoot() {
                         AboutSettingScreen(
                             onBack = { nav.popBackStack() },
                             onOpenDiagnostics = { nav.navigate("diagnostics") },
+                            onOpenTheme = { nav.navigate("theme_settings") { launchSingleTop = true } },
                             onOpenUpdate = { nav.navigate("update") },
                             onOpenDocs = { nav.navigate("docs") },
                         )
                     }
+                    composable("theme_settings") { KinThemeScreen(onBack = { nav.popBackStack() }) }
                     composable("diagnostics") {
                         DiagnosticsScreen(onBack = { nav.popBackStack() })
                     }
