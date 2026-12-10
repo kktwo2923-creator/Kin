@@ -6,25 +6,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppearancePolicyTest {
-    @Test fun `each layout can take each dock mode independently`() {
+    @Test fun `all layouts default to glass but keep explicit selections separate`() {
+        val clean = KinAppearance()
+        assertEquals(3, UiStyle.entries.size)
+        assertEquals(listOf("glass", "miuix", "coui"), UiStyle.entries.map { it.key })
+        for (style in UiStyle.entries) assertEquals(ThemeNavigation.GLASS, clean.navigationMode(style))
         for (mode in ThemeNavigation.entries) {
-            val choices = listOf(
+            val choices = mapOf(
                 UiStyle.GLASS to KinAppearance(glassNavigation = mode),
-                UiStyle.METRIC to KinAppearance(metricNavigation = mode),
                 UiStyle.MIUIX to KinAppearance(miuixNavigation = mode),
                 UiStyle.COUI to KinAppearance(couiNavigation = mode),
             )
             for ((style, state) in choices) {
                 assertEquals("$style $mode", mode, state.navigationMode(style))
-                val clean = KinAppearance()
                 UiStyle.entries.filterNot { it == style }.forEach {
-                    assertEquals(clean.navigationMode(it), state.navigationMode(it))
+                    assertEquals(ThemeNavigation.GLASS, state.navigationMode(it))
                 }
             }
         }
     }
 
-    @Test fun `legacy glass and metric controls are read when no override exists`() {
+    @Test fun `legacy dock controls remain compatible and never alter the other styles`() {
         for (floating in listOf(false, true)) for (blur in listOf(false, true)) {
             val a = KinAppearance(floating = floating, glass = blur)
             val expected = when {
@@ -33,17 +35,16 @@ class AppearancePolicyTest {
                 else -> ThemeNavigation.FLOATING
             }
             assertEquals(expected, a.navigationMode(UiStyle.GLASS))
-            assertEquals(expected, a.navigationMode(UiStyle.METRIC))
-            assertEquals(ThemeNavigation.DOCKED, a.navigationMode(UiStyle.MIUIX))
-            assertEquals(ThemeNavigation.DOCKED, a.navigationMode(UiStyle.COUI))
+            assertEquals(ThemeNavigation.GLASS, a.navigationMode(UiStyle.MIUIX))
+            assertEquals(ThemeNavigation.GLASS, a.navigationMode(UiStyle.COUI))
         }
     }
 
-    @Test fun `cards are optional and do not choose navigation`() {
+    @Test fun `card material does not select the navigation mode`() {
         val a = KinAppearance()
-        assertEquals(listOf(UiStyle.GLASS, UiStyle.METRIC), UiStyle.entries.filter(a::glassCardsEnabled))
-        val b = a.copy(glassStyleCards = false, metricStyleCards = false, miuixGlassCards = true, couiGlassCards = true)
-        assertEquals(listOf(UiStyle.MIUIX, UiStyle.COUI), UiStyle.entries.filter(b::glassCardsEnabled))
+        assertTrue(UiStyle.entries.all(a::glassCardsEnabled))
+        val b = a.copy(glassStyleCards = false, miuixGlassCards = false, couiGlassCards = false)
+        assertFalse(UiStyle.entries.any(b::glassCardsEnabled))
         for (style in UiStyle.entries) assertEquals(a.navigationMode(style), b.navigationMode(style))
     }
 
@@ -60,13 +61,15 @@ class AppearancePolicyTest {
         }
     }
 
-    @Test fun `wallpaper policy does not change with navigation and glass cards`() {
-        val a = KinAppearance(wallpaper = "/private/kin-wallpaper.jpg")
-        assertEquals("", a.displayedWallpaper(UiStyle.MIUIX))
-        assertEquals("", a.displayedWallpaper(UiStyle.GLASS))
-        assertEquals(a.wallpaper, a.copy(miuixWallpaper = true).displayedWallpaper(UiStyle.MIUIX))
-        assertEquals(a.wallpaper, a.copy(visual = "default").displayedWallpaper(UiStyle.METRIC))
-        assertEquals("", a.copy(miuixWallpaper = true, visual = "default", couiGlassCards = true,
-            couiNavigation = ThemeNavigation.GLASS).displayedWallpaper(UiStyle.COUI))
+    @Test fun `chosen wallpaper wins over glass and COUI palettes including K2`() {
+        val path = "/private/kin-wallpaper.jpg"
+        for (visual in listOf("default", "snow")) for (cards in listOf(true, false)) {
+            val a = KinAppearance(wallpaper = path, visual = visual, glassStyleCards = cards, couiGlassCards = cards)
+            assertEquals(path, a.displayedWallpaper(UiStyle.GLASS))
+            assertEquals(path, a.displayedWallpaper(UiStyle.COUI))
+            assertEquals("", a.displayedWallpaper(UiStyle.MIUIX))
+            assertEquals(path, a.copy(miuixWallpaper = true).displayedWallpaper(UiStyle.MIUIX))
+        }
+        for (style in UiStyle.entries) assertEquals("", KinAppearance().displayedWallpaper(style))
     }
 }

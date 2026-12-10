@@ -33,9 +33,15 @@ class QuickSwitchActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val ctx = LocalContext.current
-            val themeKey by Prefs.themeModeFlow(ctx).collectAsState(initial = "dynamic")
+            val appearance by Prefs.appearanceFlow(ctx).collectAsState(initial = com.ktwo.cts.data.KinAppearance())
             ProvideKinLanguage {
-                AppTheme(mode = ThemeMode.fromKey(themeKey)) {
+                // 与主界面同一套主题色 / 风格 / 纯黑设置
+                AppTheme(
+                    mode = ThemeMode.fromKey(appearance.mode),
+                    uiStyle = com.ktwo.cts.ui.theme.UiStyle.fromKey(appearance.style),
+                    snowTheme = appearance.visual == "snow",
+                    appearance = appearance,
+                ) {
                     QuickSwitchDialog(onDismiss = { finish() })
                 }
             }

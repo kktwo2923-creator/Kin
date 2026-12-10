@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
@@ -34,7 +33,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ktwo.cts.data.KinAppearance
 import com.ktwo.cts.data.ThemeNavigation
+import com.ktwo.cts.ui.theme.CouiCardShape
+import com.ktwo.cts.ui.theme.LocalDarkMode
+import com.ktwo.cts.ui.theme.MiuixCardShape
 import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.cardAlphaPercent
 import com.ktwo.cts.ui.theme.displayedWallpaper
 import com.ktwo.cts.ui.theme.glassCardsEnabled
 import com.ktwo.cts.ui.theme.miuixWallpaperOverlayAlpha
@@ -119,14 +122,20 @@ internal fun ThemeSample(
     )
     val style = UiStyle.fromKey(appearance.style)
     val miuix = style == UiStyle.MIUIX
-    val coui = style == UiStyle.COUI
     val navigation = appearance.navigationMode(style)
     val floated = navigation != ThemeNavigation.DOCKED
     val glassCards = appearance.glassCardsEnabled(style)
+    val cardTintAlpha = appearance.cardAlphaPercent(style) / 100f
+    val panelShape = when (style) {
+        UiStyle.MIUIX -> MiuixCardShape
+        UiStyle.COUI -> CouiCardShape
+        UiStyle.GLASS -> RoundedCornerShape(14.dp)
+    }
     val shownWallpaper = wallpaper?.takeIf { appearance.displayedWallpaper(style).isNotBlank() }
     val shape = RoundedCornerShape(if (compact) 12.dp else 22.dp)
     val gutter = if (compact) 6.dp else 16.dp
-    val frame = if (compact) 126.dp else 258.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+    val fontScale = LocalDensity.current.fontScale
+    val frame = if (compact) 126.dp else 258.dp * fontScale.coerceIn(1f, 1.65f)
     Box(
         modifier.height(frame).clip(shape).background(c.background)
             .border(1.dp, c.dividerLine, shape).clearAndSetSemantics {},
@@ -134,8 +143,8 @@ internal fun ThemeSample(
         if (shownWallpaper != null) {
             Image(shownWallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (miuix) Box(Modifier.fillMaxSize().background(c.background.copy(alpha = appearance.miuixWallpaperOverlayAlpha)))
-        } else if (style.usesGlass && appearance.visual != "snow") {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(c.primaryContainer, c.background, c.surfaceVariant))))
+        } else {
+            AmbientBackground(Modifier.fillMaxSize())
         }
         Column(Modifier.fillMaxSize().padding(top = gutter)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = gutter), verticalAlignment = Alignment.CenterVertically) {
@@ -146,8 +155,8 @@ internal fun ThemeSample(
             }
             Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = gutter)
-                .sampleCard(glassCards, RoundedCornerShape(if (compact) 7.dp else 15.dp),
-                    c.primaryContainer, c.primary, c.dividerLine)
+                .sampleCard(glassCards, if (compact || style.usesGlass) RoundedCornerShape(if (compact) 7.dp else 15.dp) else panelShape,
+                    c.primaryContainer, c.primary, c.dividerLine, cardTintAlpha)
                 .padding(if (compact) 4.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.CheckCircleOutline, null, Modifier.size(if (compact) 9.dp else 21.dp), tint = c.onPrimaryContainer)
                 Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
@@ -158,7 +167,7 @@ internal fun ThemeSample(
             if (compact) {
                 repeat(2) { index ->
                     Box(Modifier.fillMaxWidth().padding(horizontal = gutter).height(11.dp)
-                        .sampleCard(glassCards, RoundedCornerShape(4.dp), c.surfaceContainer, c.primaryContainer, c.dividerLine)) {
+                        .sampleCard(glassCards, RoundedCornerShape(4.dp), c.surfaceContainer, c.primaryContainer, c.dividerLine, cardTintAlpha)) {
                         Box(Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
                             .size(if (index == 0) 32.dp else 23.dp, 2.dp).background(c.onSurfaceVariantSummary, CircleShape))
                     }
@@ -166,8 +175,8 @@ internal fun ThemeSample(
                 }
             } else {
                 Column(Modifier.fillMaxWidth().padding(horizontal = gutter)
-                    .sampleCard(glassCards, RoundedCornerShape(if (coui) 20.dp else 14.dp),
-                        c.surfaceContainer, c.primaryContainer, c.dividerLine)
+                    .sampleCard(glassCards, panelShape,
+                        c.surfaceContainer, c.primaryContainer, c.dividerLine, cardTintAlpha)
                     .padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(if (glassCards) "液态玻璃卡片" else "实色卡片", color = c.onSurfaceContainer,
                         fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -196,10 +205,17 @@ internal fun ThemeSample(
     }
 }
 
-private fun Modifier.sampleCard(glass: Boolean, shape: Shape, fill: Color, tint: Color, outline: Color): Modifier =
-    if (glass) sampleGlass(shape, fill, tint, outline) else background(fill.copy(alpha = 1f), shape)
+private fun Modifier.sampleCard(
+    glass: Boolean, shape: Shape, fill: Color, tint: Color, outline: Color, tintAlpha: Float,
+): Modifier = if (glass) sampleGlass(shape, fill, tint, outline, tintAlpha)
+    else clip(shape).background(fill.copy(alpha = 1f))
 
-// Schematic only: a translucent tint and rim from the applied palette, without backdrop filtering.
-private fun Modifier.sampleGlass(shape: Shape, fill: Color, tint: Color, outline: Color): Modifier =
-    background(Brush.verticalGradient(listOf(lerp(fill, tint, 0.32f).copy(alpha = 0.78f), fill.copy(alpha = 0.84f))), shape)
-        .border(1.dp, Brush.verticalGradient(listOf(lerp(outline, tint, 0.40f), outline.copy(alpha = 0.60f))), shape)
+// Schematic only: keep the neutral backing and rim; only the tint reacts to card opacity.
+private fun Modifier.sampleGlass(
+    shape: Shape, fill: Color, tint: Color, outline: Color, tintAlpha: Float? = null,
+): Modifier = clip(shape)
+    .background(Brush.verticalGradient(listOf(
+        lerp(fill, tint, if (tintAlpha == null) 0.32f else tintAlpha * 0.45f).copy(alpha = 0.78f),
+        fill.copy(alpha = 0.84f),
+    )))
+    .border(1.dp, Brush.verticalGradient(listOf(lerp(outline, tint, 0.40f), outline.copy(alpha = 0.60f))), shape)

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -71,13 +72,11 @@ object Prefs {
         ctx.dataStore.edit { it[ENABLE_FLOATING_BAR_BLUR_KEY] = b }
     }
 
-    // 界面风格: glass(液态玻璃, 默认现状) / metric(Metric 浅色仪表盘)
+    // 界面风格：液态玻璃 / Miuix / COUI。旧 Metric 只在读取时兼容。
     private val UI_STYLE_KEY = stringPreferencesKey("ui_style")
     fun uiStyleFlow(ctx: Context): Flow<String> =
-        ctx.dataStore.data.map { it[UI_STYLE_KEY] ?: "glass" }
-    suspend fun setUiStyle(ctx: Context, k: String) {
-        ctx.dataStore.edit { it[UI_STYLE_KEY] = k }
-    }
+        appearanceFlow(ctx).map { it.style }.distinctUntilChanged()
+    suspend fun setUiStyle(ctx: Context, k: String) = KinThemePrefs.setStyle(ctx.dataStore, UI_STYLE_KEY, k)
 
     private val VISUAL_THEME_KEY = stringPreferencesKey("visual_theme")
     fun visualThemeFlow(ctx: Context): Flow<String> =
@@ -123,6 +122,24 @@ object Prefs {
 
     suspend fun setThemeGlassCards(context: Context, styleKey: String, enabled: Boolean) =
         KinThemePrefs.setGlassCards(context.dataStore, styleKey, enabled)
+
+    suspend fun setThemeAccent(context: Context, accent: String) =
+        KinThemePrefs.setAccent(context.dataStore, accent)
+
+    suspend fun setThemeCustomColor(context: Context, argb: Int) =
+        KinThemePrefs.setCustomColor(context.dataStore, argb)
+
+    suspend fun setThemeAmoled(context: Context, enabled: Boolean) =
+        KinThemePrefs.setAmoled(context.dataStore, enabled)
+
+    suspend fun setThemeAmbientGlow(context: Context, enabled: Boolean) =
+        KinThemePrefs.setAmbientGlow(context.dataStore, enabled)
+
+    suspend fun setThemeCardAlpha(context: Context, styleKey: String, percent: Int) =
+        KinThemePrefs.setCardAlpha(context.dataStore, styleKey, percent)
+
+    suspend fun resetThemeColors(context: Context) =
+        KinThemePrefs.resetColors(context.dataStore)
 
     suspend fun setMiuixWallpaper(context: Context, enabled: Boolean) =
         KinThemePrefs.setWallpaper(context.dataStore, enabled)

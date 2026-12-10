@@ -9,13 +9,13 @@ import org.junit.Test
 
 class UiStyleTest {
     @Test fun `legacy and new style keys round trip and unknown keys fall back`() {
-        assertEquals(listOf("glass", "metric", "miuix", "coui"), UiStyle.entries.map { it.key })
+        assertEquals(listOf("glass", "miuix", "coui"), UiStyle.entries.map { it.key })
         UiStyle.entries.forEach { assertSame(it, UiStyle.fromKey(it.key)) }
-        listOf(null, "", "COUI", "other").forEach { assertSame(UiStyle.GLASS, UiStyle.fromKey(it)) }
+        listOf(null, "", "COUI", "metric", "other").forEach { assertSame(UiStyle.GLASS, UiStyle.fromKey(it)) }
     }
 
-    @Test fun `legacy layout identity is not a material capability`() {
-        assertEquals(listOf(UiStyle.GLASS, UiStyle.METRIC), UiStyle.entries.filter { it.usesGlass })
+    @Test fun `liquid layout identity is not a material capability`() {
+        assertEquals(listOf(UiStyle.GLASS), UiStyle.entries.filter { it.usesGlass })
     }
 
     @Test fun `Miuix and COUI remain distinct in both themes and language does not select style`() {
@@ -26,7 +26,6 @@ class UiStyleTest {
             assertNotEquals(miuix.background, coui.background)
             assertNotEquals(UiStyle.MIUIX.panelCorner, UiStyle.COUI.panelCorner)
             assertNull(UiStyle.GLASS.designColors(dark, true))
-            assertNull(UiStyle.METRIC.designColors(dark, false))
             for (style in listOf(UiStyle.MIUIX, UiStyle.COUI)) {
                 val plain = requireNotNull(style.designColors(dark, false))
                 val snow = requireNotNull(style.designColors(dark, true))

@@ -28,6 +28,23 @@ import kotlinx.coroutines.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun KinHomeHeader() {
+    val title = "OnePlus V Pro"
+    val compactHeight = 64.dp
+    DesignHeader(title, expanded = false, compactHeight = compactHeight) {
+        TopAppBar(
+            title = { Text(title, fontWeight = FontWeight.Bold) },
+            expandedHeight = compactHeight,
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = Color.Transparent,
+            ),
+        )
+    }
+}
+
+@Composable
 fun HomeScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -65,22 +82,10 @@ fun HomeScreen() {
 
     val working = isRoot && moduleInstalled && enabled
     val style = LocalUiStyle.current
-    val miuixScroll = rememberMiuixHeaderScroll()
 
     Scaffold(
-        modifier = Modifier.styleHeaderScroll(miuixScroll, null, style),
         containerColor = Color.Transparent,
-        topBar = {
-            DesignHeader("OnePlus V Pro", expanded = true, miuixScroll = miuixScroll) {
-                TopAppBar(
-                    title = { Text("OnePlus V Pro", fontWeight = FontWeight.Bold) },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent,
-                    ),
-                )
-            }
-        },
+        topBar = { KinHomeHeader() },
         contentWindowInsets = WindowInsets.safeDrawing
             .only(WindowInsetsSides.Horizontal),
     ) { inner ->

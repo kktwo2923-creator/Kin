@@ -45,9 +45,11 @@ import com.ktwo.cts.ui.theme.LocalDarkMode
 import com.ktwo.cts.ui.theme.LocalKinAppearance
 import com.ktwo.cts.ui.theme.ThemeMode
 import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.cardAlphaPercent
 import com.ktwo.cts.ui.theme.displayedWallpaper
 import com.ktwo.cts.ui.theme.glassCardsEnabled
 import com.ktwo.cts.ui.theme.navigationMode
+import com.ktwo.cts.ui.theme.resolveAccent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
@@ -89,6 +91,8 @@ internal fun KinThemeScreen(onBack: () -> Unit) {
     var error by rememberSaveable { mutableStateOf("") }
     var fullPreview by rememberSaveable { mutableStateOf(false) }
     var clearWallpaper by rememberSaveable { mutableStateOf(false) }
+    var customColor by rememberSaveable { mutableStateOf(false) }
+    var resetColors by rememberSaveable { mutableStateOf(false) }
 
     fun save(problem: String = "设置未保存，请重试。", block: suspend () -> Unit) {
         if (saving) return
@@ -101,10 +105,11 @@ internal fun KinThemeScreen(onBack: () -> Unit) {
             finally { saving = false }
         }
     }
-    val createWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) save("无法读取或保存这张图片，请换一张重试。") { importThemeWallpaper(ctx, uri) }
     }
-    val image = rememberThemeWallpaper(state.displayedWallpaper(activeStyle), 520)
+    val displayedWallpaper = state.displayedWallpaper(activeStyle)
+    val image = rememberThemeWallpaper(displayedWallpaper, 520)
     val modeLabel = if (activeMode == ThemeMode.SYSTEM) "跟随系统 · ${if (dark) "深色" else "浅色"}" else activeMode.label
     val compact = LocalConfiguration.current.screenHeightDp < 530 || LocalDensity.current.fontScale > 1.35f
     val scrollBehavior = MiuixScrollBehavior()
@@ -136,20 +141,33 @@ internal fun KinThemeScreen(onBack: () -> Unit) {
                         color = if (saving) colors.onSurfaceContainer else colors.onErrorContainer, fontSize = 13.sp)
                 }
                 when (section) {
-                    ThemeSection.COLORS -> ThemeColorsCard(state, activeStyle, activeMode, !saving,
+                    ThemeSection.COLORS -> ThemeColorsCard(state, activeStyle, activeMode, dark, !saving,
                         onStyle = { save { Prefs.setUiStyle(ctx, it.key) } },
                         onMode = { save { Prefs.setThemeMode(ctx, it.key) } },
+                        onAmoled = { save { Prefs.setThemeAmoled(ctx, it) } },
                         onVisual = { save { Prefs.setVisualTheme(ctx, it) } },
                         onMonet = { save { Prefs.setThemeMonet(ctx, it) } },
                         onSeed = { save { Prefs.setThemeSeed(ctx, it) } },
-                        onPalette = { save { Prefs.setThemePalette(ctx, it) } })
-                    ThemeSection.WALLPAPER -> ThemeBackgroundCard(state, activeStyle, !saving,
-                        onPick = { createWallpaper.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onAccent = { save { Prefs.setThemeAccent(ctx, it) } },
+                        onCustom = { customColor = true },
+                        onPalette = { save { Prefs.setThemePalette(ctx, it) } },
+                        onReset = { resetColors = true })
+                    ThemeSection.WALLPAPER -> ThemeBackgroundCard(
+                        state, activeStyle, displayedWallpaper.isNotBlank(), image != null, !saving,
+                        onPick = {
+                            try {
+                                wallpaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                error = "没有可用的图片选择器。"
+                            }
+                        },
                         onClear = { clearWallpaper = true },
-                        onEnableMiuix = { save { Prefs.setMiuixWallpaper(ctx, it) } })
+                        onEnableMiuix = { save { Prefs.setMiuixWallpaper(ctx, it) } },
+                        onGlow = { save { Prefs.setThemeAmbientGlow(ctx, it) } })
                     ThemeSection.CHROME -> ThemeChromeCard(state, activeStyle, !saving,
                         onNavigation = { save { Prefs.setThemeNavigation(ctx, activeStyle.key, it) } },
-                        onGlassCards = { save { Prefs.setThemeGlassCards(ctx, activeStyle.key, it) } })
+                        onGlassCards = { save { Prefs.setThemeGlassCards(ctx, activeStyle.key, it) } },
+                        onCardAlpha = { save { Prefs.setThemeCardAlpha(ctx, activeStyle.key, it) } })
                 }
             }
         }
@@ -163,12 +181,35 @@ internal fun KinThemeScreen(onBack: () -> Unit) {
             TextButton(text = "完成", onClick = { fullPreview = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp))
         }
     }
-    WindowDialog(show = clearWallpaper, title = "移除自定义壁纸？", summary = "只清除 Kin 的壁纸设置，不影响原始图片。",
-        onDismissRequest = { clearWallpaper = false }) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextButton(text = "取消", onClick = { clearWallpaper = false }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
-            TextButton(text = "移除", onClick = { clearWallpaper = false; save { Prefs.setWallpaperUri(ctx, "") } },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+    CustomAccentDialog(show = customColor, initial = state.customColor, onDismiss = { customColor = false },
+        onApply = { argb -> customColor = false; save { Prefs.setThemeCustomColor(ctx, argb) } })
+    ThemeConfirmDialog(
+        show = resetColors, title = "恢复默认配色？", action = "恢复",
+        summary = "主题色、Monet、配色风格、纯黑和背景柔光恢复默认；界面风格、亮暗、底栏、卡片和壁纸不变。",
+        onDismiss = { resetColors = false },
+        onConfirm = { resetColors = false; save { Prefs.resetThemeColors(ctx) } },
+    )
+    ThemeConfirmDialog(
+        show = clearWallpaper, title = "移除自定义壁纸？", action = "移除",
+        summary = "只清除 Kin 的壁纸设置，不影响原始图片。",
+        onDismiss = { clearWallpaper = false },
+        onConfirm = { clearWallpaper = false; save { Prefs.setWallpaperUri(ctx, "") } },
+    )
+}
+
+@Composable
+private fun ThemeConfirmDialog(
+    show: Boolean,
+    title: String,
+    action: String,
+    summary: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    WindowDialog(show = show, title = title, onDismissRequest = onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            ThemeDialogActions(action, onDismiss, onConfirm)
         }
     }
 }
@@ -201,13 +242,18 @@ private fun ThemeColorsCard(
     state: KinAppearance,
     style: UiStyle,
     mode: ThemeMode,
+    dark: Boolean,
     enabled: Boolean,
     onStyle: (UiStyle) -> Unit,
     onMode: (ThemeMode) -> Unit,
+    onAmoled: (Boolean) -> Unit,
     onVisual: (String) -> Unit,
     onMonet: (Boolean) -> Unit,
     onSeed: (ThemeSeed) -> Unit,
+    onAccent: (String) -> Unit,
+    onCustom: () -> Unit,
     onPalette: (ThemePalette) -> Unit,
+    onReset: () -> Unit,
 ) {
     val c = MiuixTheme.colorScheme
     Card(Modifier.fillMaxWidth()) {
@@ -229,6 +275,9 @@ private fun ThemeColorsCard(
                     onSelectedIndexChange = { index -> ThemeMode.entries.getOrNull(index)?.let(onMode) })
             }
         }
+        SwitchPreference(checked = state.amoled, onCheckedChange = onAmoled, title = "纯黑深色",
+            modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
+            summary = if (dark) "将深色底色设为纯黑，壁纸和柔光仍可显示。" else "偏好会保留；深色时生效。")
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         WindowDropdownPreference(listOf("默认", "K2 娘"), if (state.visual == "snow") 1 else 0, "视觉主题",
             summary = "保留原主题与 K2 娘元素；不改变界面语言。", modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
@@ -236,7 +285,15 @@ private fun ThemeColorsCard(
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         SwitchPreference(checked = state.monet, onCheckedChange = onMonet, title = "Monet 动态取色",
             modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
-            summary = if (style == UiStyle.MIUIX) "让 Miuix 使用系统壁纸配色或指定主题色。" else "偏好会保留；切到 Miuix 时生效。")
+            summary = "从系统壁纸取色，或使用指定主色。关闭后使用下方主题色。")
+        if (!state.monet) {
+            ThemeAccentPicker(state, style, dark, enabled, onAccent, onCustom)
+            val generated = state.resolveAccent(style)?.handTuned == false
+            WindowDropdownPreference(ThemePalette.entries.map { it.label }, state.palette.ordinal, "配色风格",
+                modifier = Modifier.heightIn(min = 48.dp), enabled = enabled && generated,
+                summary = if (generated) "用同一主题色生成不同风格的配色。" else "此选项仅用于生成式配色；当前使用固定配色。",
+                onSelectedIndexChange = { index -> ThemePalette.entries.getOrNull(index)?.let(onPalette) })
+        }
         if (state.monet) {
             WindowDropdownPreference(ThemeSeed.entries.map { it.label }, state.seed.ordinal, "主题主色",
                 modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
@@ -246,6 +303,9 @@ private fun ThemeColorsCard(
                 summary = if (state.seed == ThemeSeed.SYSTEM) "选择指定主色后，可以调整生成风格。" else "使用同一主色生成不同配色。",
                 onSelectedIndexChange = { index -> ThemePalette.entries.getOrNull(index)?.let(onPalette) })
         }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        ArrowPreference(title = "恢复默认配色", summary = "重置主题色、纯黑与柔光；不改界面风格、材质或壁纸。", onClick = onReset,
+            enabled = enabled, modifier = Modifier.heightIn(min = 48.dp))
     }
 }
 
@@ -253,22 +313,31 @@ private fun ThemeColorsCard(
 private fun ThemeBackgroundCard(
     state: KinAppearance,
     style: UiStyle,
+    wallpaperAllowed: Boolean,
+    wallpaperDecoded: Boolean,
     enabled: Boolean,
     onPick: () -> Unit,
     onClear: () -> Unit,
     onEnableMiuix: (Boolean) -> Unit,
+    onGlow: (Boolean) -> Unit,
 ) {
     val selected = state.wallpaper.isNotBlank()
     val status = when {
         !selected -> "未选择图片"
-        style == UiStyle.COUI -> "图片已保存 · COUI 使用实色背景"
-        style == UiStyle.MIUIX && !state.miuixWallpaper -> "图片已保存 · Miuix 背景未启用"
-        style.usesGlass && state.visual == "snow" -> "图片已保存 · K2 娘使用自己的背景"
-        else -> "已选择自定义图片"
+        !wallpaperAllowed -> "已选图片，但未启用 Miuix 壁纸"
+        !wallpaperDecoded -> "预览暂用默认背景；若图片仍未显示，请重新选择。"
+        else -> "当前已使用自定义壁纸"
     }
     Card(Modifier.fillMaxWidth()) {
-        ThemeGroupTitle("背景", "照片仅保存在 Kin 内。", Icons.Outlined.Wallpaper)
-        ArrowPreference(title = "选择自定义壁纸", summary = status, onClick = onPick, enabled = enabled,
+        ThemeGroupTitle(
+            "背景",
+            "所选壁纸适用于 COUI 和液态玻璃，也适用于 K2 娘。Miuix 需单独开启。照片仅保存在 Kin 内。",
+            Icons.Outlined.Wallpaper,
+        )
+        Text(status, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+            fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        ArrowPreference(title = "选择自定义壁纸", onClick = onPick, enabled = enabled,
             modifier = Modifier.heightIn(min = 48.dp))
         if (selected) {
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
@@ -280,6 +349,14 @@ private fun ThemeBackgroundCard(
             modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
             title = "在 Miuix 中显示壁纸", summary = if (style == UiStyle.MIUIX)
                 "选图后生效，设置与功能卡片仍保持清晰。" else "偏好独立保存；仅在 Miuix 中生效。")
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        SwitchPreference(checked = state.ambientGlow, onCheckedChange = onGlow,
+            modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
+            title = "主题色柔光", summary = when {
+                !style.usesGlass && !state.glassCardsEnabled(style) -> "在 ${style.label} 开启液态玻璃卡片后生效。"
+                wallpaperDecoded -> "壁纸优先；不显示壁纸时才会使用主题色柔光。"
+                else -> "不显示壁纸时，在背景加入主题色柔光。"
+            })
     }
 }
 
@@ -290,6 +367,7 @@ private fun ThemeChromeCard(
     enabled: Boolean,
     onNavigation: (ThemeNavigation) -> Unit,
     onGlassCards: (Boolean) -> Unit,
+    onCardAlpha: (Int) -> Unit,
 ) {
     Card(Modifier.fillMaxWidth()) {
         ThemeGroupTitle("底栏与材质", "当前风格：${style.label}。各风格分别保存，切换风格时恢复各自设置。", Icons.Outlined.Settings)
@@ -300,6 +378,12 @@ private fun ThemeChromeCard(
             title = "液态玻璃卡片", summary = "只改变页面内适用的卡片材质，不影响底栏。",
             modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
         )
+        if (state.glassCardsEnabled(style)) {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            key(style) {
+                CardAlphaSlider(state.cardAlphaPercent(style), enabled, onCardAlpha)
+            }
+        }
     }
 }
 

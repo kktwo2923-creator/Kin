@@ -57,7 +57,7 @@ private fun DockedBottomBar(style: UiStyle, items: List<Pair<String, ImageVector
     when (style) {
         UiStyle.MIUIX -> MiuixBottomBar(items, selectedIndex, onSelect)
         UiStyle.COUI -> CouiBottomBar(items, selectedIndex, onSelect)
-        UiStyle.GLASS, UiStyle.METRIC -> NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        UiStyle.GLASS -> NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
             items.forEachIndexed { index, (label, icon) ->
                 NavigationBarItem(
                     icon = { Icon(icon, contentDescription = null) }, label = { Text(label) },

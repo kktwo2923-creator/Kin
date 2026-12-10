@@ -51,18 +51,15 @@ import com.ktwo.cts.ui.threadalloc.ThreadRulesScreen
 import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 import com.ktwo.cts.ui.theme.LocalKinAppearance
 import com.ktwo.cts.ui.theme.LocalUiStyle
-import com.ktwo.cts.ui.theme.UiStyle
 import com.ktwo.cts.ui.theme.forBottomBarWidth
 import com.ktwo.cts.ui.theme.glassCardsEnabled
 import com.ktwo.cts.ui.theme.navigationMode
 import com.ktwo.cts.ui.theme.capturesNavigationBackdrop
 import com.ktwo.cts.ui.theme.displayedWallpaper
-import com.ktwo.cts.ui.theme.miuixWallpaperOverlayAlpha
 import com.ktwo.cts.updater.UpdateAvailableDialog
 import com.ktwo.cts.updater.UpdateChecker
 import com.ktwo.cts.updater.UpdateScreen
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
@@ -272,15 +269,7 @@ fun AppRoot() {
                         else Modifier
                     )
             ) {
-                if (style.usesGlass) WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)
-                else {
-                    val source = if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier
-                    Box(Modifier.fillMaxSize().then(source)) {
-                        if (style == UiStyle.MIUIX && wallpaperUri.isNotBlank()) {
-                            MiuixWallpaperBackground(wallpaperUri, appearance.miuixWallpaperOverlayAlpha)
-                        } else Box(Modifier.fillMaxSize().background(surfaceColor))
-                    }
-                }
+                WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)
 
                 // Only glass overlays scrollable content. The measured dock height is shared with that content.
                 NavHost(

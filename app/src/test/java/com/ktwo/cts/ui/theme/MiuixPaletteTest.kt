@@ -18,10 +18,10 @@ import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColors
 import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColors
 
 class MiuixPaletteTest {
-    @Test fun `only miuix opts into monet and system respects the device mode`() {
+    @Test fun `monet is opt in for every style and system respects the device mode`() {
         UiStyle.entries.forEach { style ->
             assertFalse(style.usesMonet(KinAppearance()))
-            assertEquals(style == UiStyle.MIUIX, style.usesMonet(KinAppearance(monet = true)))
+            assertTrue(style.usesMonet(KinAppearance(monet = true)))
         }
         assertFalse(ThemeMode.LIGHT.resolveDark(true))
         assertTrue(ThemeMode.DARK.resolveDark(false))

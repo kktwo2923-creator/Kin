@@ -4,21 +4,14 @@ import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import com.ktwo.cts.ui.theme.LocalKinAppearance
-import com.ktwo.cts.ui.theme.LocalUiStyle
-import com.ktwo.cts.ui.theme.UiStyle
-import com.ktwo.cts.ui.theme.glassCardsEnabled
-import com.ktwo.cts.ui.theme.groupInset
-import com.ktwo.cts.ui.theme.isInDarkTheme
-import com.ktwo.cts.ui.theme.panelCorner
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -26,51 +19,60 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import top.yukonga.miuix.kmp.basic.Card as MiuixCard
-import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
-import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.ktwo.cts.ui.theme.CouiCardShape
+import com.ktwo.cts.ui.theme.LiquidCardRadius
+import com.ktwo.cts.ui.theme.LiquidCardShape
+import com.ktwo.cts.ui.theme.LocalGlassStyle
+import com.ktwo.cts.ui.theme.LocalKinAppearance
+import com.ktwo.cts.ui.theme.LocalUiStyle
+import com.ktwo.cts.ui.theme.MiuixCardRadius
+import com.ktwo.cts.ui.theme.MiuixCardShape
+import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.glassCardsEnabled
+import com.ktwo.cts.ui.theme.groupInset
+import com.ktwo.cts.ui.theme.isInDarkTheme
 import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
+import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 
 /** 当前页面的 Haze 模糊源状态;为 null 时玻璃退化为半透明拟态。 */
 val LocalHazeState = compositionLocalOf<HazeState?> { null }
@@ -93,62 +95,64 @@ fun Modifier.pressClickable(
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
 }
 
-/** 整屏壁纸背景,作为 Haze 模糊采样源。wallpaperUri 为空时用默认渐变。 */
+/** Draw the wallpaper selected by the caller, or the theme fallback, as one Haze source. */
 @Composable
 fun WallpaperBackground(
     hazeState: HazeState?,
     wallpaperUri: String = "",
     modifier: Modifier = Modifier,
 ) {
-    val ctx = LocalContext.current
-    // 壁纸解码是重 IO, 不能在主线程组合期做 → produceState + Dispatchers.IO 异步解码
-    val bitmap by produceState<ImageBitmap?>(null, wallpaperUri) {
-        value = if (wallpaperUri.isBlank()) null
-        else withContext(Dispatchers.IO) {
-            runCatching {
-                if (wallpaperUri.startsWith("/")) {
-                    android.graphics.BitmapFactory.decodeFile(wallpaperUri)?.asImageBitmap()
-                } else {
-                    ctx.contentResolver.openInputStream(android.net.Uri.parse(wallpaperUri)).use { ins ->
-                        android.graphics.BitmapFactory.decodeStream(ins)?.asImageBitmap()
-                    }
-                }
-            }.getOrNull()
-        }
-    }
-
+    val bitmap = rememberThemeWallpaper(wallpaperUri, 1920)
     val source = if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier
-    Box(modifier.fillMaxSize().then(source)) {
-        if (com.ktwo.cts.ui.theme.LocalSnowTheme.current) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-        } else if (bitmap != null) {
+    val background = MaterialTheme.colorScheme.background
+    Box(modifier.fillMaxSize().then(source).background(background)) {
+        if (bitmap == null) {
+            AmbientBackground(Modifier.matchParentSize())
+        } else {
             Image(
-                bitmap = bitmap!!,
+                bitmap = bitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.matchParentSize().testTag("kin.wallpaper.image"),
             )
-        } else {
-            val dark = isInDarkTheme()
-            val grad = if (dark)
-                listOf(Color(0xFF26282E), Color(0xFF3A3D46), Color(0xFF1C1D22))
-            else
-                listOf(Color(0xFFE9EBEF), Color(0xFFCBD0D8), Color(0xFFDFE2E8))
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(grad))) {
-                Box(
-                    Modifier.size(260.dp).align(Alignment.TopEnd)
-                        .background(Color.White.copy(alpha = if (dark) 0.08f else 0.30f), CircleShape)
-                )
-                Box(
-                    Modifier.size(220.dp).align(Alignment.BottomStart)
-                        .background(
-                            (if (dark) Color.White else Color.Black).copy(alpha = 0.06f),
-                            CircleShape,
-                        )
-                )
-            }
+            // Preserve the photo while keeping extreme light/dark areas behind glass content in check.
+            val scrimAlpha = if (isInDarkTheme()) 0.50f else 0.42f
+            Box(Modifier.matchParentSize().background(background.copy(alpha = scrimAlpha)))
         }
     }
+}
+
+/**
+ * 默认背景: 通透浅底 + 主题色柔光(取代原来的灰色渐变 / K2 娘纯色底)。
+ * 玻璃卡片模糊的就是这一层 —— 底色干净、带一点主题色, 卡片才会「透」而不是「灰」。
+ * 「背景柔光」关闭或当前风格不透出背景时只画纯色背景。
+ */
+@Composable
+fun AmbientBackground(modifier: Modifier = Modifier) {
+    val bg = MaterialTheme.colorScheme.background
+    val glass = LocalGlassStyle.current
+    val base = modifier.background(bg)
+    if (!glass.ambientGlow || glass.glow.size < 3) {
+        Box(base)
+        return
+    }
+    Box(base.drawWithCache {
+        if (size.isEmpty()) return@drawWithCache onDrawBehind {}
+        val w = size.width
+        val h = size.height
+        fun blob(color: Color, x: Float, y: Float, radius: Float): Brush = Brush.radialGradient(
+            0f to color, 0.55f to color.copy(alpha = color.alpha * 0.35f), 1f to Color.Transparent,
+            center = Offset(w * x, h * y), radius = w * radius,
+        )
+        val top = blob(glass.glow[0], 0.92f, 0.04f, 1f)
+        val middle = blob(glass.glow[1], 0.02f, 0.46f, 0.85f)
+        val bottom = blob(glass.glow[2], 0.85f, 0.98f, 0.95f)
+        onDrawBehind {
+            drawRect(top)
+            drawRect(middle)
+            drawRect(bottom)
+        }
+    })
 }
 
 // AGSL 折射着色器(Android 13+):边缘带内折射放大 + 高光/阴影。
@@ -221,61 +225,77 @@ private fun Modifier.liquidRefraction(cornerRadiusPx: Float, shape: Shape): Modi
         }
 }
 
-/** 液态玻璃容器:Haze 模糊 + AGSL 边缘折射(Android 13+)+ 高光描边。cornerDp 传胶囊/圆时给大值,着色器内自动夹限。 */
+@Composable
+private fun cardHazeState(style: UiStyle): HazeState? = LocalHazeState.current?.takeIf {
+    LocalKinAppearance.current.glassCardsEnabled(style) && LocalView.current.isHardwareAccelerated
+}
+
+/** Liquid glass controls fall back to a solid surface when blur is unavailable or disabled. */
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(26.dp),
+    shape: Shape = LiquidCardShape,
     tint: Color = Color.Unspecified,
     blurRadius: Dp = 30.dp,
-    cornerDp: Dp = 26.dp,
+    cornerDp: Dp = LiquidCardRadius,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
-    val hazeState = LocalHazeState.current
-    val fill = if (tint == Color.Unspecified) MaterialTheme.colorScheme.surface else tint
-    if (!LocalKinAppearance.current.glassCardsEnabled(style) || hazeState == null) {
+    val hazeState = cardHazeState(style)
+    if (hazeState == null) {
+        val fill = if (tint == Color.Unspecified) MaterialTheme.colorScheme.surface else tint
         Box(modifier.clip(shape).background(fill.copy(alpha = 1f)), content = content)
         return
     }
-    val cornerPx = with(LocalDensity.current) { cornerDp.toPx() }
+    HazeCardSurface(hazeState, style, modifier, shape, tint, blurRadius, cornerDp, content)
+}
+
+@Composable
+private fun HazeCardSurface(
+    hazeState: HazeState,
+    style: UiStyle,
+    modifier: Modifier,
+    shape: Shape,
+    tint: Color,
+    blurRadius: Dp = 30.dp,
+    cornerDp: Dp = LiquidCardRadius,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     val dark = isInDarkTheme()
-    val legacyNeutral = if (dark) Color(0xFF2A2A2C) else Color.White
-    val neutral = if (style.usesGlass) legacyNeutral else fill
-    val effTint = if (tint == Color.Unspecified) neutral else tint
-    val tintAlpha = when {
-        !style.usesGlass -> if (dark) 0.78f else 0.70f
-        tint == Color.Unspecified -> 0.14f
-        else -> 0.20f
-    }
-    val glassMod = Modifier.hazeEffect(
+    val themedNeutral = if (dark) colors.surfaceContainer else colors.surfaceContainerLowest
+    val fill = if (tint == Color.Unspecified) {
+        if (style.usesGlass) themedNeutral else colors.surface
+    } else tint
+    // Tint only the sampled background. Text, icons, and interactive content are siblings.
+    val tintLayer = HazeTint(fill.copy(alpha = LocalGlassStyle.current.cardAlpha))
+    val haze = Modifier.hazeEffect(
         state = hazeState,
         style = HazeStyle(
-            backgroundColor = neutral,
-            tints = listOf(HazeTint(effTint.copy(alpha = tintAlpha))),
+            backgroundColor = if (style.usesGlass) themedNeutral else fill,
+            tints = listOf(tintLayer),
+            fallbackTint = tintLayer,
             blurRadius = blurRadius,
             noiseFactor = 0.015f,
         ),
     ) {
         inputScale = HazeInputScale.Auto
     }
-    Box(
-        modifier
-            .shadow(
-                elevation = 12.dp,
-                shape = shape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.10f),
-                spotColor = Color.Black.copy(alpha = 0.16f),
-            )
-            .clip(shape)
-    ) {
-        Box(
-            Modifier
-                .matchParentSize()
-                .liquidRefraction(cornerPx, shape)
-                .then(glassMod)
-                .background(
+    // The circular SDF and rim belong only to the original Liquid layout, not smooth paths.
+    val frame = if (style.usesGlass) {
+        modifier.shadow(
+            elevation = 12.dp,
+            shape = shape,
+            clip = false,
+            ambientColor = Color.Black.copy(alpha = 0.10f),
+            spotColor = Color.Black.copy(alpha = 0.16f),
+        )
+    } else modifier
+    Box(frame.clip(shape)) {
+        if (style.usesGlass) {
+            val cornerPx = with(LocalDensity.current) { cornerDp.toPx() }
+            Box(
+                Modifier.matchParentSize().liquidRefraction(cornerPx, shape).then(haze).background(
                     Brush.verticalGradient(
                         0f to Color.White.copy(alpha = 0.24f),
                         0.16f to Color.White.copy(alpha = 0.06f),
@@ -283,20 +303,25 @@ fun GlassSurface(
                         1f to Color.Black.copy(alpha = 0.035f),
                     )
                 )
-        )
-        // 顶部高光 + 底沿回光描边
-        Box(
-            Modifier.matchParentSize().border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.95f),
-                    0.22f to Color.White.copy(alpha = 0.22f),
-                    0.7f to Color.White.copy(alpha = 0.06f),
-                    1f to Color.White.copy(alpha = 0.34f),
-                ),
-                shape = shape,
             )
-        )
+            Box(
+                Modifier.matchParentSize().border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.95f),
+                        0.22f to Color.White.copy(alpha = 0.22f),
+                        0.7f to Color.White.copy(alpha = 0.06f),
+                        1f to Color.White.copy(alpha = 0.34f),
+                    ),
+                    shape = shape,
+                )
+            )
+        } else {
+            Box(Modifier.matchParentSize().then(haze))
+        }
+        if (style == UiStyle.COUI) {
+            Box(Modifier.matchParentSize().border(1.dp, colors.outlineVariant, shape))
+        }
         content()
     }
 }
@@ -312,33 +337,33 @@ fun TonalCard(
 ) {
     val style = LocalUiStyle.current
     val scheme = MaterialTheme.colorScheme
-    val fill = if (color == Color.Unspecified) scheme.surface else color
-    if (LocalKinAppearance.current.glassCardsEnabled(style) && LocalHazeState.current != null) {
-        val radius = if (style.usesGlass) 26.dp else style.panelCorner
-        GlassSurface(modifier = modifier, shape = RoundedCornerShape(radius), cornerDp = radius, tint = color) {
+    val fill = (if (color == Color.Unspecified) scheme.surface else color).copy(alpha = 1f)
+    val shape = when (style) {
+        UiStyle.GLASS -> LiquidCardShape
+        UiStyle.MIUIX -> MiuixCardShape
+        UiStyle.COUI -> CouiCardShape
+    }
+    val hazeState = cardHazeState(style)
+    if (hazeState != null) {
+        HazeCardSurface(hazeState, style, modifier, shape, color) {
             CompositionLocalProvider(LocalContentColor provides contentColor) { Column(content = content) }
         }
-        return
-    }
-    when (style) {
-        UiStyle.MIUIX -> MiuixCard(
+    } else if (style == UiStyle.MIUIX) {
+        MiuixCard(
             modifier = modifier,
-            cornerRadius = style.panelCorner,
+            cornerRadius = MiuixCardRadius,
             colors = MiuixCardDefaults.defaultColors(color = fill, contentColor = contentColor),
         ) {
             val column = this
             CompositionLocalProvider(LocalContentColor provides contentColor) { column.content() }
         }
-        UiStyle.COUI -> Surface(
+    } else {
+        Surface(
             modifier = modifier,
+            shape = shape,
             color = fill,
             contentColor = contentColor,
-            shape = RoundedCornerShape(style.panelCorner),
-            border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant),
-        ) { Column(content = content) }
-        UiStyle.GLASS, UiStyle.METRIC -> Surface(
-            modifier = modifier, shape = RoundedCornerShape(26.dp),
-            color = fill, contentColor = contentColor,
+            border = if (style == UiStyle.COUI) BorderStroke(1.dp, scheme.outlineVariant) else null,
         ) { Column(content = content) }
     }
 }

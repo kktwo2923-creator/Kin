@@ -5,14 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
@@ -82,16 +75,4 @@ internal fun rememberThemeWallpaper(path: String, maxDimension: Int): ImageBitma
         }
     }
     loaded
-}
-
-@Composable
-internal fun MiuixWallpaperBackground(path: String, overlayAlpha: Float) {
-    val colors = MaterialTheme.colorScheme
-    val bitmap = rememberThemeWallpaper(path, 1920)
-    Box(Modifier.fillMaxSize().background(colors.background)) {
-        if (bitmap != null) {
-            Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = overlayAlpha)))
-        }
-    }
 }

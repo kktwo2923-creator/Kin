@@ -1,7 +1,20 @@
 package com.ktwo.cts.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Looper
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.ktwo.cts.ui.theme.displayedWallpaper
+import java.io.File
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
@@ -37,6 +50,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,14 +82,14 @@ class KinGlassStyleRuntimeTest {
                 // Non-default sentinels; do not set either COUI preference in the fixture.
                 Prefs.setThemeNavigation(ctx, UiStyle.MIUIX.key, ThemeNavigation.FLOATING)
                 Prefs.setThemeGlassCards(ctx, UiStyle.MIUIX.key, true)
-                Prefs.setThemeNavigation(ctx, UiStyle.METRIC.key, ThemeNavigation.DOCKED)
-                Prefs.setThemeGlassCards(ctx, UiStyle.METRIC.key, false)
+                Prefs.setThemeNavigation(ctx, UiStyle.GLASS.key, ThemeNavigation.DOCKED)
+                Prefs.setThemeGlassCards(ctx, UiStyle.GLASS.key, false)
             }
             val baseline = persisted()
             assertEquals(ThemeNavigation.FLOATING, baseline.miuixNavigation)
             assertTrue(baseline.miuixGlassCards)
-            assertEquals(ThemeNavigation.DOCKED, baseline.metricNavigation)
-            assertFalse(baseline.metricStyleCards)
+            assertEquals(ThemeNavigation.DOCKED, baseline.glassNavigation)
+            assertFalse(baseline.glassStyleCards)
 
             activity.setContent {
                 val appearance by remember { Prefs.appearanceFlow(ctx) }.collectAsState(initial = baseline)
@@ -102,21 +116,25 @@ class KinGlassStyleRuntimeTest {
             ui.node("COUI · 浅色")
             val defaults = persisted()
             assertEquals(baseline, defaults)
-            assertEquals(ThemeNavigation.DOCKED, defaults.couiNavigation)
-            assertFalse(defaults.couiGlassCards)
+            assertEquals(ThemeNavigation.GLASS, defaults.couiNavigation)
+            assertTrue(defaults.couiGlassCards)
+            assertNull(defaults.couiCardAlpha)
 
             ui.click(chromeTab())
             ui.node("底栏样式")
+            ui.option("液态玻璃", selected = true)
+            ui.click(ui.option("固定", selected = false))
             ui.option("固定", selected = true)
-            ui.option("实色悬浮", selected = false)
+            val navigationSaved = defaults.copy(couiNavigation = ThemeNavigation.DOCKED)
+            assertEquals("Only COUI navigation may change", navigationSaved, persisted())
             ui.click(ui.option("液态玻璃", selected = false))
             ui.option("液态玻璃", selected = true)
-            val navigationSaved = defaults.copy(couiNavigation = ThemeNavigation.GLASS)
-            assertEquals("Only COUI navigation may change", navigationSaved, persisted())
+            assertEquals(defaults, persisted())
 
-            ui.click(ui.cardSwitch(ToggleableState.Off))
-            ui.cardSwitch(ToggleableState.On)
-            val cardsSaved = navigationSaved.copy(couiGlassCards = true)
+            ui.scrollPage(176f)
+            ui.click(ui.cardSwitch(ToggleableState.On))
+            ui.cardSwitch(ToggleableState.Off)
+            val cardsSaved = defaults.copy(couiGlassCards = false)
             assertEquals("Only COUI cards may change", cardsSaved, persisted())
 
             // Remove the real settings composition, then reopen from the real About action.
@@ -127,7 +145,8 @@ class KinGlassStyleRuntimeTest {
             val tab = chromeTab()
             if (tab.config.getOrNull(SemanticsProperties.Selected) != true) ui.click(tab)
             ui.option("液态玻璃", selected = true)
-            ui.cardSwitch(ToggleableState.On)
+            ui.scrollPage(130f)
+            ui.cardSwitch(ToggleableState.Off)
             val restored = persisted()
             assertEquals(cardsSaved, restored)
 
@@ -135,10 +154,67 @@ class KinGlassStyleRuntimeTest {
             val restoredNavigation = restored.navigationMode(UiStyle.COUI)
             assertEquals(ThemeNavigation.GLASS, restoredNavigation)
             assertTrue(restoredNavigation.capturesNavigationBackdrop(visible = true, available = true))
-            assertTrue(restored.glassCardsEnabled(UiStyle.COUI))
+            assertFalse(restored.glassCardsEnabled(UiStyle.COUI))
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun headerAndDecodedPhotoStayVisibleAcrossAllStyles() {
+        val ctl = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val act = ctl.get()
+        val ctx = act.applicationContext
+        val fixture = File(ctx.cacheDir, "kin-photo-test.png")
+        try {
+            Bitmap.createBitmap(36, 54, Bitmap.Config.ARGB_8888).useBitmap { photo ->
+                photo.eraseColor(android.graphics.Color.rgb(64, 131, 207))
+                fixture.outputStream().use { assertTrue(photo.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            }
+            runBlocking { importThemeWallpaper(ctx, Uri.fromFile(fixture)) }
+            val saved = runBlocking { withTimeout(5_000L) { Prefs.appearanceFlow(ctx).first().wallpaper } }
+            assertTrue(saved.isNotBlank() && saved != fixture.absolutePath && File(saved).isFile)
+            var active by mutableStateOf(UiStyle.GLASS)
+            var miuixOptIn by mutableStateOf(false)
+            act.setContent {
+                val appearance = KinAppearance(style = active.key, visual = "snow", wallpaper = saved,
+                    miuixWallpaper = miuixOptIn)
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                    AppTheme(mode = ThemeMode.LIGHT, uiStyle = active, snowTheme = true, appearance = appearance) {
+                        Box(Modifier.fillMaxSize()) {
+                            WallpaperBackground(null, appearance.displayedWallpaper(active))
+                            Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                topBar = { KinHomeHeader() }) { pad ->
+                                Box(Modifier.padding(pad).padding(top = 8.dp).fillMaxWidth().height(60.dp)
+                                    .testTag("kin.test.first-card.${active.key}"))
+                            }
+                        }
+                    }
+                }
+            }
+            val ui = Host(act)
+            val starts = UiStyle.entries.associateWith { style ->
+                active = style
+                val first = ui.tag("kin.test.first-card.${style.key}")
+                ui.node("OnePlus V Pro")
+                if (style == UiStyle.MIUIX) {
+                    ui.noTag("kin.wallpaper.image")
+                    miuixOptIn = true
+                }
+                val image = ui.tag("kin.wallpaper.image")
+                assertTrue(image.boundsInRoot.width >= 359f && image.boundsInRoot.height >= 799f)
+                first.boundsInRoot.top
+            }
+            assertTrue(starts.toString(), starts.values.all { it in 71f..110f })
+            assertTrue(starts.toString(), starts.values.max() - starts.values.min() <= 1f)
+        } finally {
+            fixture.delete()
+            ctl.pause().stop().destroy()
+        }
+    }
+
+    private inline fun Bitmap.useBitmap(block: (Bitmap) -> Unit) {
+        try { block(this) } finally { recycle() }
     }
 
     private class Host(private val activity: ComponentActivity) {
@@ -221,6 +297,15 @@ class KinGlassStyleRuntimeTest {
             entries.firstOrNull { ready(it.node) && label in labels(it.node) }?.node
         }
 
+        fun tag(value: String): SemanticsNode = await("tag $value") { entries ->
+            entries.firstOrNull { ready(it.node) && it.node.config.getOrNull(SemanticsProperties.TestTag) == value }?.node
+        }
+
+        fun noTag(value: String) {
+            repeat(4) { tick() }
+            assertTrue(tree().none { it.node.config.getOrNull(SemanticsProperties.TestTag) == value })
+        }
+
         fun control(label: String, expectedRole: Role? = null, value: String? = null) = await("control $label / $value") { entries ->
             entries.filter { (window, n) ->
                 window === decor && label in labels(n) && clickable(n) &&
@@ -244,6 +329,15 @@ class KinGlassStyleRuntimeTest {
                 role(n) == Role.Switch && clickable(n) &&
                     n.config.getOrNull(SemanticsProperties.ToggleableState) == state
             }.singleOrNull() }
+        }
+
+        fun scrollPage(dy: Float) {
+            val scroll = await("scrollable theme page") { entries ->
+                entries.firstOrNull { (window, node) -> window === decor && ready(node) &&
+                    node.config.getOrNull(SemanticsActions.ScrollBy)?.action != null &&
+                    node.config.contains(SemanticsProperties.VerticalScrollAxisRange) }?.node
+            }
+            assertTrue(scroll.config[SemanticsActions.ScrollBy].action!!.invoke(0f, dy))
         }
 
         fun click(node: SemanticsNode) {

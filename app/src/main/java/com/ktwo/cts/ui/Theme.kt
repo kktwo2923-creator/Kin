@@ -90,6 +90,18 @@ enum class ThemeMode(val key: String, val label: String) {
     }
 }
 
+/** 玻璃卡片与背景柔光的派生参数(当前风格), 供 GlassSurface / WallpaperBackground 读取。 */
+@androidx.compose.runtime.Immutable
+data class GlassStyle(
+    /** 玻璃卡片中性色的不透明度(0.2~1); 各风格分别保存。 */
+    val cardAlpha: Float = KinAppearance.DEFAULT_CARD_ALPHA / 100f,
+    val ambientGlow: Boolean = true,
+    /** 背景柔光的三种颜色(已含透明度)。 */
+    val glow: List<Color> = emptyList(),
+)
+
+val LocalGlassStyle = staticCompositionLocalOf { GlassStyle() }
+
 @Composable
 fun AppTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
@@ -100,34 +112,26 @@ fun AppTheme(
 ) {
     val dark = mode.resolveDark(isSystemInDarkTheme())
     val monet = uiStyle.usesMonet(appearance)
+    val amoled = dark && appearance.amoled
     val base = if (dark) DarkScheme else LightScheme
     val design = uiStyle.designColors(dark, snowTheme)
-    val fallback: ColorScheme = if (design != null) design.material(base)
-    else if (!snowTheme) base else if (dark) base.copy(
-        primary = Color(0xFF38CFFF), onPrimary = Color(0xFF002F42),
-        primaryContainer = Color(0xFF004C70), onPrimaryContainer = Color(0xFFD8F5FF),
-        secondary = Color(0xFFFF80BD), onSecondary = Color(0xFF4E0028),
-        secondaryContainer = Color(0xFF661D43), onSecondaryContainer = Color(0xFFFFD9E9),
-        tertiary = Color(0xFF40E0C1), onTertiary = Color(0xFF00382D),
-        background = Color(0xFF171B20), onBackground = Color(0xFFE6EDF3),
-        surface = Color(0xFF21262D), onSurface = Color(0xFFE6EDF3),
-        surfaceVariant = Color(0xFF303B46), onSurfaceVariant = Color(0xFFBCCBD7),
-        surfaceContainer = Color(0xFF242B33), outlineVariant = Color(0xFF435260),
-    ) else base.copy(
-        primary = Color(0xFF006EBC), onPrimary = Color.White,
-        primaryContainer = Color(0xFFC1EAFF), onPrimaryContainer = Color(0xFF003C62),
-        secondary = Color(0xFFB92170), onSecondary = Color.White,
-        secondaryContainer = Color(0xFFFFD9EA), onSecondaryContainer = Color(0xFF660C3A),
-        tertiary = Color(0xFF007F6E), onTertiary = Color.White,
-        background = Color(0xFFF5F9FC), onBackground = Color(0xFF243548),
-        surface = Color.White, onSurface = Color(0xFF243548),
-        surfaceVariant = Color(0xFFE3F0F8), onSurfaceVariant = Color(0xFF526779),
-        surfaceContainer = Color(0xFFF8FBFE), surfaceContainerHigh = Color(0xFFECF4FA),
-        surfaceContainerHighest = Color(0xFFE3F0F8), outlineVariant = Color(0xFFCDDFEA),
-    )
-    val miuix = remember(uiStyle, dark, snowTheme) {
-        if (uiStyle == UiStyle.MIUIX && design != null) design.nativeMiuix(dark)
-        else if (dark) miuixDarkColors() else miuixLightColors()
+    // Without Monet, a resolved preset applies to all roles; null keeps the native Miuix palette.
+    val accent = if (monet) null else appearance.resolveAccent(uiStyle)
+    val kin = remember(accent, appearance.palette, dark, amoled) {
+        accent?.let { buildKinColorScheme(it, appearance.palette, dark, amoled) }
+    }
+    val fallback: ColorScheme = remember(kin, design, base, amoled) {
+        val native = kin ?: design?.material(base) ?: base
+        if (kin == null && amoled) native.withAmoled() else native
+    }
+    val miuix = remember(uiStyle, dark, snowTheme, kin, amoled) {
+        val native = when {
+            kin != null -> kin.toMiuixColors(dark)
+            design != null -> design.nativeMiuix(dark)
+            dark -> miuixDarkColors()
+            else -> miuixLightColors()
+        }
+        if (kin == null && amoled) native.withAmoled() else native
     }
     val controller = rememberMiuixController(mode, dark, monet, appearance, miuix)
     val normalIndication = LocalIndication.current
@@ -140,16 +144,36 @@ fun AppTheme(
     ) {
         // Keep the same composition slot on every style: no lost route, draft or ongoing work.
         MiuixTheme(controller = controller) {
-            val scheme = if (monet) MiuixTheme.colorScheme.toMaterialMonet(base, dark) else fallback
-            val indication = if (uiStyle == UiStyle.MIUIX) LocalIndication.current else normalIndication
-            val overscroll = if (uiStyle == UiStyle.MIUIX) LocalOverscrollFactory.current else normalOverscroll
-            MaterialTheme(colorScheme = scheme, typography = uiStyle.designTypography, shapes = uiStyle.designShapes) {
-                CompositionLocalProvider(
-                    LocalIndication provides if (uiStyle == UiStyle.MIUIX) indication else LocalIndication.current,
-                    LocalOverscrollFactory provides overscroll,
-                    LocalContentColor provides if (uiStyle.usesGlass) LocalContentColor.current else scheme.onBackground,
-                    content = content,
+            val generated = MiuixTheme.colorScheme
+            val scheme = if (!monet) fallback else remember(generated, dark, amoled, uiStyle) {
+                val bridged = generated.toMaterialMonet(base, dark)
+                when {
+                    // 玻璃布局的卡片是半透明的: Monet 下同样换成通透中性色, 只保留系统强调色。
+                    uiStyle.usesGlass -> bridged.withAiryNeutrals(bridged.primary, dark, amoled)
+                    amoled -> bridged.withAmoled()
+                    else -> bridged
+                }
+            }
+            val glass = remember(scheme, dark, appearance, uiStyle) {
+                GlassStyle(
+                    cardAlpha = appearance.cardAlphaPercent(uiStyle) / 100f,
+                    ambientGlow = appearance.showsAmbientGlow(uiStyle),
+                    glow = glowColorsOf(scheme, dark),
                 )
+            }
+            // Monet 的 Miuix 角色由控制器生成; 纯黑只替换背景。外层始终保留这一层, 切换时不重建页面。
+            MiuixTheme(colors = if (monet && amoled) generated.withAmoled() else generated) {
+                val indication = if (uiStyle == UiStyle.MIUIX) LocalIndication.current else normalIndication
+                val overscroll = if (uiStyle == UiStyle.MIUIX) LocalOverscrollFactory.current else normalOverscroll
+                MaterialTheme(colorScheme = scheme, typography = uiStyle.designTypography, shapes = uiStyle.designShapes) {
+                    CompositionLocalProvider(
+                        LocalGlassStyle provides glass,
+                        LocalIndication provides if (uiStyle == UiStyle.MIUIX) indication else LocalIndication.current,
+                        LocalOverscrollFactory provides overscroll,
+                        LocalContentColor provides if (uiStyle.usesGlass) LocalContentColor.current else scheme.onBackground,
+                        content = content,
+                    )
+                }
             }
         }
     }

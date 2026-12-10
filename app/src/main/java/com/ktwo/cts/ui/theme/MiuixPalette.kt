@@ -18,8 +18,9 @@ import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 
 internal val LocalKinAppearance = compositionLocalOf { KinAppearance() }
 
-internal fun UiStyle.usesMonet(appearance: KinAppearance): Boolean =
-    this == UiStyle.MIUIX && appearance.monet
+/** Monet 现在对四种风格都生效(原先只在 Miuix 中生效); 偏好键不变, 旧选择原样沿用。 */
+@Suppress("UnusedReceiverParameter")
+internal fun UiStyle.usesMonet(appearance: KinAppearance): Boolean = appearance.monet
 
 internal fun ThemeMode.resolveDark(systemDark: Boolean): Boolean = when (this) {
     ThemeMode.SYSTEM -> systemDark
