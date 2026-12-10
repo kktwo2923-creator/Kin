@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -259,6 +260,7 @@ class KinGlassStyleRuntimeTest {
                 View.MeasureSpec.makeMeasureSpec(cap, View.MeasureSpec.AT_MOST)
             } else exact(if (px > 0) px else cap)
             repeat(3) {
+                Snapshot.sendApplyNotifications()
                 decor.measure(exact(360), exact(800))
                 decor.layout(0, 0, 360, 800)
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
@@ -329,9 +331,8 @@ class KinGlassStyleRuntimeTest {
             entries.firstOrNull { ready(it.node) && it.node.config.getOrNull(SemanticsProperties.TestTag) == value }?.node
         }
 
-        fun noTag(value: String) {
-            repeat(4) { tick() }
-            assertTrue(tree().none { it.node.config.getOrNull(SemanticsProperties.TestTag) == value })
+        fun noTag(value: String) = await("removed tag $value") { entries ->
+            if (entries.none { it.node.config.getOrNull(SemanticsProperties.TestTag) == value }) Unit else null
         }
 
         fun centerPixel(): Int {
