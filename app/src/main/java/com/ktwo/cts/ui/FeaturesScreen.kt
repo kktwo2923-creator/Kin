@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,30 +59,15 @@ fun FeaturesScreen(
     onOpenColorOs: () -> Unit = {},
     onOpenThreadAlloc: () -> Unit = {},
     onOpenKinAi: () -> Unit = {},
+    headerInsets: WindowInsets? = null,
 ) {
     val ctx = LocalContext.current
     val proUnlocked by Prefs.proUnlockedFlow(ctx).collectAsState(initial = false)
     var showOverlaySheet by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val style = LocalUiStyle.current
-    val miuixScroll = rememberMiuixHeaderScroll()
 
     Scaffold(
-        modifier = Modifier.styleHeaderScroll(miuixScroll, scrollBehavior.nestedScrollConnection, style),
         containerColor = Color.Transparent,
-        topBar = {
-            val title = kinText("功能", "功能小站")
-            DesignHeader(title, expanded = true, miuixScroll = miuixScroll) {
-                LargeTopAppBar(
-                    title = { Text(title) },
-                    scrollBehavior = scrollBehavior,
-                    colors = TopAppBarDefaults.largeTopAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent,
-                    ),
-                )
-            }
-        },
+        topBar = { KinTabHeader(kinText("功能", "功能小站"), headerInsets) },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
     ) { inner ->
         Column(

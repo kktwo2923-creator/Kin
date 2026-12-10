@@ -38,8 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +95,7 @@ fun AboutScreen(
     onOpenUpdate: () -> Unit = {},
     onOpenActivity: () -> Unit = {},
     onOpenTheme: () -> Unit = onOpenSetting,
+    headerInsets: WindowInsets? = null,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -108,17 +107,7 @@ fun AboutScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = {
-            DesignHeader(title, expanded = false) {
-                TopAppBar(
-                    title = { Text(title, Modifier.semantics { heading() }) },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent,
-                    ),
-                )
-            }
-        },
+        topBar = { KinTabHeader(title, headerInsets) },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
     ) { inner ->
         Box(
