@@ -79,11 +79,12 @@ class KinCouiOpticalRuntimeTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)
+        val host = ManualComposeHost(activity)
         try {
             var composeView: View? = null
             val selection = MutableStateFlow(1)
             val delivered = mutableListOf<Int>()
-            activity.setContent {
+            host.setContent {
                 val selected by selection.collectAsState()
                 val view = LocalView.current
                 SideEffect { composeView = view }
@@ -107,10 +108,11 @@ class KinCouiOpticalRuntimeTest {
             fun exact(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
             fun tabs(expectedSelection: Int): List<SemanticsNode> {
                 repeat(3) {
-                    Snapshot.sendApplyNotifications()
+                    host.frame()
                     decor.measure(exact(widthPx), exact(heightPx))
                     decor.layout(0, 0, widthPx, heightPx)
-                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                    host.measure(widthPx, heightPx)
+                    host.frame()
                 }
                 val view = checkNotNull(composeView) { "Compose host did not attach" }
                 view.javaClass.getMethod("measureAndLayoutForTest").invoke(view)
@@ -146,6 +148,7 @@ class KinCouiOpticalRuntimeTest {
                 assertEquals("${labels[index]} must dispatch its index exactly once", visitOrder.take(step + 1), delivered)
             }
         } finally {
+            host.close()
             controller.pause().stop().destroy()
         }
     }

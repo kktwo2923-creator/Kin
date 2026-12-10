@@ -73,6 +73,7 @@ class KinGlassStyleRuntimeTest {
     fun aboutToCouiGlassNavigationAndCardsPersistWithoutChangingOtherStyles() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
+        val manual = ManualComposeHost(activity)
         val ctx = activity.applicationContext
         fun persisted() = runBlocking { withTimeout(5_000L) { Prefs.appearanceFlow(ctx).first() } }
         val themeVisible = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -94,7 +95,7 @@ class KinGlassStyleRuntimeTest {
             assertEquals(ThemeNavigation.DOCKED, baseline.glassNavigation)
             assertFalse(baseline.glassStyleCards)
 
-            activity.setContent {
+            manual.setContent {
                 val appearance by remember { Prefs.appearanceFlow(ctx) }.collectAsState(initial = baseline)
                 val inTheme by themeVisible.collectAsState()
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
@@ -109,7 +110,7 @@ class KinGlassStyleRuntimeTest {
                     }
                 }
             }
-            val ui = Host(activity)
+            val ui = Host(activity, manual)
             fun enterTheme() {
                 ui.node("应用设置")
                 ui.click(ui.control("主题设置"))
@@ -160,6 +161,7 @@ class KinGlassStyleRuntimeTest {
             assertTrue(restoredNavigation.capturesNavigationBackdrop(visible = true, available = true))
             assertFalse(restored.glassCardsEnabled(UiStyle.COUI))
         } finally {
+            manual.close()
             controller.pause().stop().destroy()
         }
     }
@@ -249,7 +251,7 @@ class KinGlassStyleRuntimeTest {
         try { block(this) } finally { recycle() }
     }
 
-    private class Host(private val activity: ComponentActivity) {
+    private class Host(private val activity: ComponentActivity, private val manual: ManualComposeHost? = null) {
         private val decor get() = activity.window.decorView
         private data class Entry(val window: View, val node: SemanticsNode)
 
@@ -266,7 +268,10 @@ class KinGlassStyleRuntimeTest {
                 Snapshot.sendApplyNotifications()
                 decor.measure(exact(360), exact(800))
                 decor.layout(0, 0, 360, 800)
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                if (manual != null) {
+                    manual.measure(360, 800)
+                    repeat(3) { manual.frame() }
+                } else shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
                 // An off-device window can skip a hardware draw after same-size state changes.
                 // Flush pending Compose placement before using real bounds and click actions.
                 views(decor).firstOrNull { it.javaClass.name.endsWith(".AndroidComposeView") }?.let { view ->
