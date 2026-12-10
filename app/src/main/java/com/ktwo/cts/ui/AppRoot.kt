@@ -6,6 +6,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
@@ -21,6 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalView
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -38,11 +48,13 @@ import com.ktwo.cts.ui.governor.GovernorParamsScreen
 import com.ktwo.cts.ui.process.ProcessScreen
 import com.ktwo.cts.ui.threadalloc.ThreadAllocScreen
 import com.ktwo.cts.ui.threadalloc.ThreadRulesScreen
-import com.ktwo.cts.ui.theme.BarPresentation
+import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 import com.ktwo.cts.ui.theme.LocalKinAppearance
 import com.ktwo.cts.ui.theme.LocalUiStyle
 import com.ktwo.cts.ui.theme.UiStyle
-import com.ktwo.cts.ui.theme.barPresentation
+import com.ktwo.cts.ui.theme.forBottomBarWidth
+import com.ktwo.cts.ui.theme.glassCardsEnabled
+import com.ktwo.cts.ui.theme.navigationMode
 import com.ktwo.cts.ui.theme.capturesNavigationBackdrop
 import com.ktwo.cts.ui.theme.displayedWallpaper
 import com.ktwo.cts.ui.theme.miuixWallpaperOverlayAlpha
@@ -50,6 +62,7 @@ import com.ktwo.cts.updater.UpdateAvailableDialog
 import com.ktwo.cts.updater.UpdateChecker
 import com.ktwo.cts.updater.UpdateScreen
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
@@ -74,6 +87,8 @@ private val TABS = listOf(
 private val FEATURE_SUBROUTES = setOf("monitor", "records", "apps", "cpu", "automode")
 
 // 自带返回/沉浸的二级页，隐藏底栏。活动保留在关于/智能版，AI 从功能页进入。
+// These pages provide their own measured bottom inset: scrolling content can pass behind glass.
+private val BOTTOM_OVERLAY_ROUTES = setOf("home", "features", "logs", "about", "monitor", "records", "cpu")
 private const val ACTIVITY_ROUTE = "activity"
 private val FULLSCREEN_ROUTES =
     setOf(
@@ -89,19 +104,12 @@ fun AppRoot() {
     val entry by nav.currentBackStackEntryAsState()
     val curRoute = entry?.destination?.hierarchy
     val style = LocalUiStyle.current
-    val hazeState = if (style.usesGlass) remember { HazeState() } else null
     val ctx = LocalContext.current
     val view = LocalView.current
     val appearance = LocalKinAppearance.current
-    val bar = appearance.barPresentation(style)
-    val needsCapture = appearance.capturesNavigationBackdrop(style)
+    val hazeState = if (appearance.glassCardsEnabled(style) && view.isHardwareAccelerated) remember { HazeState() } else null
     val wallpaperUri = appearance.displayedWallpaper(style)
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    // The old floating navigation also requires an object without attaching blur.
-    val backdrop = if (needsCapture || bar == BarPresentation.LEGACY_FLOATING) rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    } else null
+    val surfaceColor = MaterialTheme.colorScheme.background
 
     // 付费解锁态: App 启动时从 License 同步一次(root/网络在 IO 线程), 之后 UI 秒读 Prefs 缓存。
     val proUnlocked by Prefs.proUnlockedFlow(ctx).collectAsState(initial = false)
@@ -209,8 +217,21 @@ fun AppRoot() {
         if (hasData || ranOneDay) showSurveyPrompt = true
     }
 
-    CompositionLocalProvider(LocalHazeState provides hazeState) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val curDestRoute = entry?.destination?.route
+        val sideInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+        val density = LocalDensity.current
+        val direction = LocalLayoutDirection.current
+        val sideSpace = with(density) { (sideInsets.getLeft(this, direction) + sideInsets.getRight(this, direction)).toDp() }
+        val navigation = appearance.navigationMode(style).forBottomBarWidth((maxWidth - sideSpace).value.toInt(), style)
+        val hideBottomBar = curDestRoute in FULLSCREEN_ROUTES
+        val backdrop = if (navigation.capturesNavigationBackdrop(!hideBottomBar, view.isHardwareAccelerated)) {
+            rememberLayerBackdrop {
+                drawRect(surfaceColor)
+                drawContent()
+            }
+        } else null
+        val overlaysPage = !hideBottomBar && backdrop != null && curDestRoute in BOTTOM_OVERLAY_ROUTES
         // 选中项: 子页面(监控/记录/应用/配置/智能高级)一律高亮「功能」tab。
         val selectedIndex = run {
             val onFeatureSub = curDestRoute != null &&
@@ -219,13 +240,13 @@ fun AppRoot() {
             else TABS.indexOfFirst { d -> curRoute?.any { it.route == d.route } == true }
                 .coerceAtLeast(0)
         }
-        // 二级页(自带返回/沉浸)隐藏底栏; 功能 hub 的其余子页面(监控/记录/应用/配置)保留底栏。
-        val hideBottomBar = curDestRoute in FULLSCREEN_ROUTES
+        // 二级页隐藏底栏；导航手势保持由现有 routes 控制。
         Scaffold(
             containerColor = Color.Transparent,
             bottomBar = {
                 if (!hideBottomBar) BottomBar(
                     backdrop = backdrop,
+                    navigation = navigation,
                     items = TABS.map { tab -> kinText(tab.label, tab.animeLabel) to tab.icon },
                     selectedIndex = selectedIndex,
                 ) { idx ->
@@ -241,25 +262,33 @@ fun AppRoot() {
                 }
             }
         ) { bars ->
+            val overlaySpace = if (overlaysPage) bars.calculateBottomPadding() else 0.dp
+            CompositionLocalProvider(LocalHazeState provides hazeState, LocalBottomOverlaySpace provides overlaySpace) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(
-                        if (needsCapture && backdrop != null) Modifier.layerBackdrop(backdrop)
+                        if (backdrop != null) Modifier.layerBackdrop(backdrop)
                         else Modifier
                     )
             ) {
-                if (hazeState != null) WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)
-                else if (style == UiStyle.MIUIX && wallpaperUri.isNotBlank()) {
-                    MiuixWallpaperBackground(wallpaperUri, appearance.miuixWallpaperOverlayAlpha)
-                } else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                if (style.usesGlass) WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)
+                else {
+                    val source = if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier
+                    Box(Modifier.fillMaxSize().then(source)) {
+                        if (style == UiStyle.MIUIX && wallpaperUri.isNotBlank()) {
+                            MiuixWallpaperBackground(wallpaperUri, appearance.miuixWallpaperOverlayAlpha)
+                        } else Box(Modifier.fillMaxSize().background(surfaceColor))
+                    }
+                }
 
-                // Same NavHost and route state. Only opaque docked bars reserve layout space.
+                // Only glass overlays scrollable content. The measured dock height is shared with that content.
                 NavHost(
                     navController = nav,
                     startDestination = "home",
-                    modifier = if (style.usesGlass || hideBottomBar) Modifier.fillMaxSize()
-                               else Modifier.fillMaxSize().padding(bottom = bars.calculateBottomPadding()),
+                    modifier = if (hideBottomBar || overlaysPage) Modifier.fillMaxSize()
+                               else Modifier.fillMaxSize().padding(bottom = bars.calculateBottomPadding())
+                                   .consumeWindowInsets(PaddingValues(bottom = bars.calculateBottomPadding())),
                     enterTransition = { fadeIn(tween(140)) },
                     exitTransition = { fadeOut(tween(140)) },
                     popEnterTransition = { fadeIn(tween(140)) },
@@ -478,6 +507,7 @@ fun AppRoot() {
                         onDismiss = { autoUpdateResult = null },
                     )
                 }
+            }
             }
         }
     }

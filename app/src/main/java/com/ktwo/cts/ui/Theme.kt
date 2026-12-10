@@ -18,10 +18,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColors
 import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColors
 
-// 同 SukiSU-Ultra ui/theme/Theme.kt 的效果开关 CompositionLocal
-val LocalEnableFloatingBottomBar = staticCompositionLocalOf { false }
-val LocalEnableFloatingBottomBarBlur = staticCompositionLocalOf { false }
-
 /** 当前主题是否为暗色(考虑强制浅/深色模式, 而非只看系统)。 */
 val LocalDarkMode = staticCompositionLocalOf { false }
 val LocalSnowTheme = staticCompositionLocalOf { false }

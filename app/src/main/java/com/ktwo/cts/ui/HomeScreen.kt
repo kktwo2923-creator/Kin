@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.Mode
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.root.RootShell
+import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 import com.ktwo.cts.service.ScheduleService
 import com.ktwo.cts.ui.theme.LocalUiStyle
 import kotlinx.coroutines.*
@@ -164,7 +165,7 @@ fun HomeScreen() {
                 )
             )
 
-            Spacer(Modifier.height(if (style.usesGlass) 96.dp else 12.dp))
+            Spacer(Modifier.height(12.dp + LocalBottomOverlaySpace.current))
         }
     }
 }

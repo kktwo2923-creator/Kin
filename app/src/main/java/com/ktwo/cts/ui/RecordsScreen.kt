@@ -26,6 +26,7 @@ import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.data.SysfsReader
 import com.ktwo.cts.data.TypeSummary
 import com.ktwo.cts.root.RootShell
+import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -122,7 +123,7 @@ fun RecordsScreen() {
                 }
             }
         }
-        Spacer(Modifier.height(96.dp))
+        Spacer(Modifier.height(12.dp + LocalBottomOverlaySpace.current))
     }
 
     if (showDetail && data.session.valid) {

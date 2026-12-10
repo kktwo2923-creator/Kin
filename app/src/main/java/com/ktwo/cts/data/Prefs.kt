@@ -118,6 +118,12 @@ object Prefs {
     suspend fun setMiuixNavigation(context: Context, navigation: ThemeNavigation) =
         KinThemePrefs.setNavigation(context.dataStore, navigation)
 
+    suspend fun setThemeNavigation(context: Context, styleKey: String, navigation: ThemeNavigation) =
+        KinThemePrefs.setNavigation(context.dataStore, styleKey, navigation)
+
+    suspend fun setThemeGlassCards(context: Context, styleKey: String, enabled: Boolean) =
+        KinThemePrefs.setGlassCards(context.dataStore, styleKey, enabled)
+
     suspend fun setMiuixWallpaper(context: Context, enabled: Boolean) =
         KinThemePrefs.setWallpaper(context.dataStore, enabled)
 

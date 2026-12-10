@@ -4,7 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -24,8 +23,6 @@ import com.ktwo.cts.root.RootShell
 import com.ktwo.cts.service.NotifyService
 import com.ktwo.cts.ui.theme.AppTheme
 import com.ktwo.cts.ui.theme.LocalDarkMode
-import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
-import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.ktwo.cts.ui.theme.ThemeMode
 import com.ktwo.cts.ui.theme.UiStyle
 import kotlinx.coroutines.Dispatchers
@@ -79,17 +76,12 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
-                CompositionLocalProvider(
-                    LocalEnableFloatingBottomBar provides appearance.floating,
-                    LocalEnableFloatingBottomBarBlur provides appearance.glass,
-                ) {
-                    ProvideKinLanguage {
-                        // 捐赠版:授权门(未激活→激活页);公益版:直接进入主界面
-                        if (BuildConfig.NO_LICENSE) {
-                            AppRoot()
-                        } else {
-                            LicenseGate { AppRoot() }
-                        }
+                ProvideKinLanguage {
+                    // 捐赠版:授权门(未激活→激活页);公益版:直接进入主界面
+                    if (BuildConfig.NO_LICENSE) {
+                        AppRoot()
+                    } else {
+                        LicenseGate { AppRoot() }
                     }
                 }
             }

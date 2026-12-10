@@ -144,6 +144,41 @@ internal fun MiuixFloatingBar(
 }
 
 @Composable
+internal fun RoundedSolidFloatingBar(
+    items: List<Pair<String, ImageVector>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(BottomBarSafeSides)),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        val width = (maxWidth - 20.dp).coerceAtMost(336.dp).coerceAtLeast(0.dp)
+        androidx.compose.material3.Surface(
+            modifier = Modifier.sizeIn(maxWidth = width).fillMaxWidth().padding(bottom = 12.dp),
+            shape = shape, color = colors.surfaceContainer, shadowElevation = 6.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant),
+        ) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(4.dp).selectableGroup()) {
+                items.forEachIndexed { index, (label, vector) ->
+                    val selected = selectedIndex == index
+                    SolidNavigationTab(
+                        modifier = Modifier.weight(1f).fillMaxHeight(), label = label, icon = vector,
+                        selected = selected, contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        containerColor = if (selected) colors.primaryContainer else Color.Transparent,
+                        shape = RoundedCornerShape(16.dp), labelStyle = MaterialTheme.typography.labelMedium,
+                        iconSize = 24.dp, minHeight = 56.dp, verticalPadding = 6.dp,
+                        onClick = { onSelect(index) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CouiBottomBar(
     items: List<Pair<String, ImageVector>>,
     selectedIndex: Int,

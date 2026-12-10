@@ -24,6 +24,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.ktwo.cts.data.Mode
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.root.RootShell
+import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -233,7 +234,7 @@ fun LogScreen() {
                 }
             }
 
-            Spacer(Modifier.height(88.dp))
+            Spacer(Modifier.height(LocalBottomOverlaySpace.current))
         }
     }
 }

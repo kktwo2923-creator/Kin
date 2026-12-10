@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.Mode
 import com.ktwo.cts.root.RootShell
+import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -350,7 +351,7 @@ fun AutoMonitorScreen() {
                 }
             }
         }
-        Spacer(Modifier.height(96.dp))
+        Spacer(Modifier.height(12.dp + LocalBottomOverlaySpace.current))
     }
 }
 

@@ -21,6 +21,14 @@ data class KinAppearance(
     val palette: ThemePalette = ThemePalette.TONAL,
     val miuixNavigation: ThemeNavigation = ThemeNavigation.DOCKED,
     val miuixWallpaper: Boolean = false,
+    // 未保存独立底栏时，保留旧版悬浮和模糊开关决定的外观。
+    val glassNavigation: ThemeNavigation? = null,
+    val metricNavigation: ThemeNavigation? = null,
+    val couiNavigation: ThemeNavigation = ThemeNavigation.DOCKED,
+    val glassStyleCards: Boolean = true,
+    val metricStyleCards: Boolean = true,
+    val miuixGlassCards: Boolean = false,
+    val couiGlassCards: Boolean = false,
 )
 
 enum class ThemeSeed(val key: String, val label: String, val argb: Int?) {
@@ -50,21 +58,35 @@ enum class ThemePalette(val key: String, val label: String) {
 
 enum class ThemeNavigation(val key: String, val label: String) {
     DOCKED("docked", "固定"),
-    FLOATING("floating", "悬浮"),
+    FLOATING("floating", "实色悬浮"),
     GLASS("glass", "液态玻璃");
 
     companion object {
-        fun fromKey(key: String?): ThemeNavigation = entries.firstOrNull { it.key == key } ?: DOCKED
+        fun fromKey(key: String?): ThemeNavigation = fromKeyOrNull(key) ?: DOCKED
+
+        internal fun fromKeyOrNull(key: String?): ThemeNavigation? = entries.firstOrNull { it.key == key }
     }
 }
 
 internal object KinThemePrefs {
+    private class StyleKeys(navigation: String, glassCards: String) {
+        val navigation = stringPreferencesKey(navigation)
+        val glassCards = booleanPreferencesKey(glassCards)
+    }
+
     private val monetKey = booleanPreferencesKey("miuix_theme_monet")
     private val seedKey = stringPreferencesKey("miuix_theme_seed")
     private val paletteKey = stringPreferencesKey("miuix_theme_palette")
-    private val navigationKey = stringPreferencesKey("miuix_navigation")
     private val miuixWallpaperKey = booleanPreferencesKey("miuix_wallpaper")
+    private val glassStyle = StyleKeys("glass_navigation", "glass_style_glass_cards")
+    private val metricStyle = StyleKeys("metric_navigation", "metric_glass_cards")
+    private val miuixStyle = StyleKeys("miuix_navigation", "miuix_glass_cards")
+    private val couiStyle = StyleKeys("coui_navigation", "coui_glass_cards")
+    private val styleKeys = mapOf("glass" to glassStyle, "metric" to metricStyle, "miuix" to miuixStyle, "coui" to couiStyle)
     private val defaults = KinAppearance()
+
+    // DataStore keys compare by name. A value stored with the wrong type should fall back, not break the flow.
+    private inline fun <reified T> Map<Preferences.Key<*>, Any>.read(key: Preferences.Key<T>): T? = this[key] as? T
 
     fun observe(
         store: DataStore<Preferences>,
@@ -75,18 +97,26 @@ internal object KinThemePrefs {
         floatingKey: Preferences.Key<Boolean>,
         glassKey: Preferences.Key<Boolean>,
     ): Flow<KinAppearance> = store.data.map { prefs ->
+        val stored = prefs.asMap()
         KinAppearance(
-            style = prefs[styleKey] ?: defaults.style,
-            mode = prefs[modeKey] ?: defaults.mode,
-            visual = prefs[visualKey] ?: defaults.visual,
-            wallpaper = prefs[wallpaperKey] ?: defaults.wallpaper,
-            floating = prefs[floatingKey] ?: defaults.floating,
-            glass = prefs[glassKey] ?: defaults.glass,
-            monet = prefs[monetKey] ?: defaults.monet,
-            seed = ThemeSeed.fromKey(prefs[seedKey]),
-            palette = ThemePalette.fromKey(prefs[paletteKey]),
-            miuixNavigation = ThemeNavigation.fromKey(prefs[navigationKey]),
-            miuixWallpaper = prefs[miuixWallpaperKey] ?: defaults.miuixWallpaper,
+            style = stored.read(styleKey) ?: defaults.style,
+            mode = stored.read(modeKey) ?: defaults.mode,
+            visual = stored.read(visualKey) ?: defaults.visual,
+            wallpaper = stored.read(wallpaperKey) ?: defaults.wallpaper,
+            floating = stored.read(floatingKey) ?: defaults.floating,
+            glass = stored.read(glassKey) ?: defaults.glass,
+            monet = stored.read(monetKey) ?: defaults.monet,
+            seed = ThemeSeed.fromKey(stored.read(seedKey)),
+            palette = ThemePalette.fromKey(stored.read(paletteKey)),
+            miuixNavigation = ThemeNavigation.fromKey(stored.read(miuixStyle.navigation)),
+            miuixWallpaper = stored.read(miuixWallpaperKey) ?: defaults.miuixWallpaper,
+            glassNavigation = ThemeNavigation.fromKeyOrNull(stored.read(glassStyle.navigation)),
+            metricNavigation = ThemeNavigation.fromKeyOrNull(stored.read(metricStyle.navigation)),
+            couiNavigation = ThemeNavigation.fromKey(stored.read(couiStyle.navigation)),
+            glassStyleCards = stored.read(glassStyle.glassCards) ?: defaults.glassStyleCards,
+            metricStyleCards = stored.read(metricStyle.glassCards) ?: defaults.metricStyleCards,
+            miuixGlassCards = stored.read(miuixStyle.glassCards) ?: defaults.miuixGlassCards,
+            couiGlassCards = stored.read(couiStyle.glassCards) ?: defaults.couiGlassCards,
         )
     }.distinctUntilChanged()
 
@@ -102,8 +132,17 @@ internal object KinThemePrefs {
         store.edit { it[paletteKey] = palette.key }
     }
 
-    suspend fun setNavigation(store: DataStore<Preferences>, navigation: ThemeNavigation) {
-        store.edit { it[navigationKey] = navigation.key }
+    suspend fun setNavigation(store: DataStore<Preferences>, navigation: ThemeNavigation) =
+        setNavigation(store, "miuix", navigation)
+
+    suspend fun setNavigation(store: DataStore<Preferences>, styleKey: String, navigation: ThemeNavigation) {
+        val key = styleKeys[styleKey]?.navigation ?: return
+        store.edit { it[key] = navigation.key }
+    }
+
+    suspend fun setGlassCards(store: DataStore<Preferences>, styleKey: String, enabled: Boolean) {
+        val key = styleKeys[styleKey]?.glassCards ?: return
+        store.edit { it[key] = enabled }
     }
 
     suspend fun setWallpaper(store: DataStore<Preferences>, enabled: Boolean) {

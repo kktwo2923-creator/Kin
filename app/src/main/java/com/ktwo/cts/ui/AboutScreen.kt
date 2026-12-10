@@ -11,12 +11,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -59,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.BuildConfig
 import com.ktwo.cts.R
+import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 import com.ktwo.cts.ui.theme.LocalUiStyle
 import com.ktwo.cts.ui.theme.UiStyle
 import com.ktwo.cts.ui.theme.groupInset
@@ -105,10 +104,7 @@ fun AboutScreen(
     val title = kinText("关于", "关于我")
     val activitySummary = kinText("查看在线设备统计", "来看看有多少台设备在线～")
 
-    // Glass and Metric tab content extends under the bottom bar; docked Miuix/COUI is inset by AppRoot.
-    val bottomPadding = if (style.usesGlass) {
-        92.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    } else 16.dp
+    val bottomPadding = 16.dp + LocalBottomOverlaySpace.current
 
     Scaffold(
         containerColor = Color.Transparent,

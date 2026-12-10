@@ -7,8 +7,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import com.ktwo.cts.ui.theme.LocalKinAppearance
 import com.ktwo.cts.ui.theme.LocalUiStyle
 import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.glassCardsEnabled
 import com.ktwo.cts.ui.theme.groupInset
 import com.ktwo.cts.ui.theme.isInDarkTheme
 import com.ktwo.cts.ui.theme.panelCorner
@@ -94,7 +96,7 @@ fun Modifier.pressClickable(
 /** 整屏壁纸背景,作为 Haze 模糊采样源。wallpaperUri 为空时用默认渐变。 */
 @Composable
 fun WallpaperBackground(
-    hazeState: HazeState,
+    hazeState: HazeState?,
     wallpaperUri: String = "",
     modifier: Modifier = Modifier,
 ) {
@@ -115,7 +117,8 @@ fun WallpaperBackground(
         }
     }
 
-    Box(modifier.fillMaxSize().hazeSource(hazeState)) {
+    val source = if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier
+    Box(modifier.fillMaxSize().then(source)) {
         if (com.ktwo.cts.ui.theme.LocalSnowTheme.current) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         } else if (bitmap != null) {
@@ -229,31 +232,32 @@ fun GlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
-    if (!style.usesGlass) {
-        val fill = if (tint == Color.Unspecified) MaterialTheme.colorScheme.surface else tint
+    val hazeState = LocalHazeState.current
+    val fill = if (tint == Color.Unspecified) MaterialTheme.colorScheme.surface else tint
+    if (!LocalKinAppearance.current.glassCardsEnabled(style) || hazeState == null) {
         Box(modifier.clip(shape).background(fill.copy(alpha = 1f)), content = content)
         return
     }
-    val hazeState = LocalHazeState.current
     val cornerPx = with(LocalDensity.current) { cornerDp.toPx() }
-    // tint 仅调用方显式传入(语义色)时染色;否则用中性白/深灰
     val dark = isInDarkTheme()
-    val neutral = if (dark) Color(0xFF2A2A2C) else Color.White
+    val legacyNeutral = if (dark) Color(0xFF2A2A2C) else Color.White
+    val neutral = if (style.usesGlass) legacyNeutral else fill
     val effTint = if (tint == Color.Unspecified) neutral else tint
-    val glassMod = if (hazeState != null) {
-        Modifier.hazeEffect(
-            state = hazeState,
-            style = HazeStyle(
-                backgroundColor = neutral,
-                tints = listOf(HazeTint(effTint.copy(alpha = if (tint == Color.Unspecified) 0.14f else 0.20f))),
-                blurRadius = blurRadius,
-                noiseFactor = 0.015f,
-            ),
-        ) {
-            inputScale = HazeInputScale.Auto
-        }
-    } else {
-        Modifier.background(effTint.copy(alpha = 0.5f))
+    val tintAlpha = when {
+        !style.usesGlass -> if (dark) 0.78f else 0.70f
+        tint == Color.Unspecified -> 0.14f
+        else -> 0.20f
+    }
+    val glassMod = Modifier.hazeEffect(
+        state = hazeState,
+        style = HazeStyle(
+            backgroundColor = neutral,
+            tints = listOf(HazeTint(effTint.copy(alpha = tintAlpha))),
+            blurRadius = blurRadius,
+            noiseFactor = 0.015f,
+        ),
+    ) {
+        inputScale = HazeInputScale.Auto
     }
     Box(
         modifier
@@ -309,6 +313,13 @@ fun TonalCard(
     val style = LocalUiStyle.current
     val scheme = MaterialTheme.colorScheme
     val fill = if (color == Color.Unspecified) scheme.surface else color
+    if (LocalKinAppearance.current.glassCardsEnabled(style) && LocalHazeState.current != null) {
+        val radius = if (style.usesGlass) 26.dp else style.panelCorner
+        GlassSurface(modifier = modifier, shape = RoundedCornerShape(radius), cornerDp = radius, tint = color) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) { Column(content = content) }
+        }
+        return
+    }
     when (style) {
         UiStyle.MIUIX -> MiuixCard(
             modifier = modifier,
@@ -325,11 +336,10 @@ fun TonalCard(
             shape = RoundedCornerShape(style.panelCorner),
             border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant),
         ) { Column(content = content) }
-        UiStyle.GLASS, UiStyle.METRIC -> GlassSurface(modifier = modifier, tint = color) {
-            CompositionLocalProvider(LocalContentColor provides contentColor) {
-                Column(content = content)
-            }
-        }
+        UiStyle.GLASS, UiStyle.METRIC -> Surface(
+            modifier = modifier, shape = RoundedCornerShape(26.dp),
+            color = fill, contentColor = contentColor,
+        ) { Column(content = content) }
     }
 }
 

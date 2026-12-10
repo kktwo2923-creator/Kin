@@ -22,6 +22,7 @@ import com.ktwo.cts.data.ClusterModelCfg
 import com.ktwo.cts.data.Mode
 import com.ktwo.cts.data.PolicyMap
 import com.ktwo.cts.data.ProfileModel
+import com.ktwo.cts.ui.theme.LocalBottomOverlaySpace
 
 /**
  * CPU 控制面板:编辑 config.json 里选中 model 的频率/调速器/GPU/核心,写回后 daemon 热重载。
@@ -165,7 +166,7 @@ fun CpuControlScreen(
 
             GovernorEntryCard(onClick = onOpenGovernor)
 
-            Spacer(Modifier.height(96.dp))
+            Spacer(Modifier.height(12.dp + LocalBottomOverlaySpace.current))
         }
     }
 }

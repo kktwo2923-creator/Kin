@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +45,9 @@ import com.ktwo.cts.ui.theme.LocalDarkMode
 import com.ktwo.cts.ui.theme.LocalKinAppearance
 import com.ktwo.cts.ui.theme.ThemeMode
 import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.displayedWallpaper
+import com.ktwo.cts.ui.theme.glassCardsEnabled
+import com.ktwo.cts.ui.theme.navigationMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
@@ -51,6 +55,7 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.RadioButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
@@ -67,7 +72,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 private enum class ThemeSection(val text: String, val icon: ImageVector) {
     COLORS("配色", Icons.Outlined.Palette),
     WALLPAPER("背景", Icons.Outlined.Wallpaper),
-    CHROME("底栏", Icons.Outlined.Settings),
+    CHROME("底栏与材质", Icons.Outlined.Settings),
 }
 
 @Composable
@@ -99,9 +104,7 @@ internal fun KinThemeScreen(onBack: () -> Unit) {
     val createWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) save("无法读取或保存这张图片，请换一张重试。") { importThemeWallpaper(ctx, uri) }
     }
-    val visibleWallpaper = if ((activeStyle == UiStyle.MIUIX && state.miuixWallpaper) ||
-        (activeStyle.usesGlass && state.visual != "snow")) state.wallpaper else ""
-    val image = rememberThemeWallpaper(visibleWallpaper, 520)
+    val image = rememberThemeWallpaper(state.displayedWallpaper(activeStyle), 520)
     val modeLabel = if (activeMode == ThemeMode.SYSTEM) "跟随系统 · ${if (dark) "深色" else "浅色"}" else activeMode.label
     val compact = LocalConfiguration.current.screenHeightDp < 530 || LocalDensity.current.fontScale > 1.35f
     val scrollBehavior = MiuixScrollBehavior()
@@ -145,9 +148,8 @@ internal fun KinThemeScreen(onBack: () -> Unit) {
                         onClear = { clearWallpaper = true },
                         onEnableMiuix = { save { Prefs.setMiuixWallpaper(ctx, it) } })
                     ThemeSection.CHROME -> ThemeChromeCard(state, activeStyle, !saving,
-                        onFloating = { save { Prefs.setEnableFloatingBottomBar(ctx, it) } },
-                        onGlass = { save { Prefs.setEnableFloatingBottomBarBlur(ctx, it) } },
-                        onNavigation = { save { Prefs.setMiuixNavigation(ctx, it) } })
+                        onNavigation = { save { Prefs.setThemeNavigation(ctx, activeStyle.key, it) } },
+                        onGlassCards = { save { Prefs.setThemeGlassCards(ctx, activeStyle.key, it) } })
                 }
             }
         }
@@ -156,6 +158,8 @@ internal fun KinThemeScreen(onBack: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ThemeSample(state, image, Modifier.fillMaxWidth())
             Text("${activeStyle.label} · $modeLabel", color = colors.onSurfaceVariantSummary, fontSize = 13.sp)
+            Text(themePresentationSummary(state, activeStyle), color = colors.onSurfaceVariantSummary, fontSize = 13.sp)
+            Text("布局与材质示意，不模拟实际折射。", color = colors.onSurfaceVariantSummary, fontSize = 12.sp)
             TextButton(text = "完成", onClick = { fullPreview = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp))
         }
     }
@@ -284,33 +288,39 @@ private fun ThemeChromeCard(
     state: KinAppearance,
     style: UiStyle,
     enabled: Boolean,
-    onFloating: (Boolean) -> Unit,
-    onGlass: (Boolean) -> Unit,
     onNavigation: (ThemeNavigation) -> Unit,
+    onGlassCards: (Boolean) -> Unit,
 ) {
     Card(Modifier.fillMaxWidth()) {
-        ThemeGroupTitle("导航底栏", "各风格的偏好独立保留。", Icons.Outlined.Settings)
-        when {
-            style == UiStyle.MIUIX -> WindowDropdownPreference(
-                ThemeNavigation.entries.map { it.label }, state.miuixNavigation.ordinal, "Miuix 底栏",
-                modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
-                summary = "贴底、实色悬浮或液态玻璃悬浮。",
-                onSelectedIndexChange = { index -> ThemeNavigation.entries.getOrNull(index)?.let(onNavigation) },
-            )
-            style.usesGlass -> {
-                SwitchPreference(checked = state.floating, onCheckedChange = onFloating,
-                    title = "悬浮底栏", summary = "适用于液态玻璃和 Metric。",
-                    modifier = Modifier.heightIn(min = 48.dp), enabled = enabled)
-                if (state.floating) {
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SwitchPreference(checked = state.glass, onCheckedChange = onGlass,
-                        title = "液态玻璃效果", summary = "为悬浮底栏开启背景折射。",
-                        modifier = Modifier.heightIn(min = 48.dp), enabled = enabled)
-                }
+        ThemeGroupTitle("底栏与材质", "当前风格：${style.label}。各风格分别保存，切换风格时恢复各自设置。", Icons.Outlined.Settings)
+        DockStyleOptions(state.navigationMode(style), enabled, onNavigation)
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        SwitchPreference(
+            checked = state.glassCardsEnabled(style), onCheckedChange = onGlassCards,
+            title = "液态玻璃卡片", summary = "只改变页面内适用的卡片材质，不影响底栏。",
+            modifier = Modifier.heightIn(min = 48.dp), enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun DockStyleOptions(selected: ThemeNavigation, enabled: Boolean, onSelect: (ThemeNavigation) -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("底栏样式", Modifier.semantics { heading() }, color = colors.onSurfaceContainer, fontWeight = FontWeight.SemiBold)
+        ThemeNavigation.entries.forEach { mode ->
+            val active = selected == mode
+            val shape = RoundedCornerShape(12.dp)
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(shape)
+                .background(if (active) colors.secondaryContainerVariant else colors.surfaceContainer)
+                .selectable(active, enabled = enabled, role = Role.RadioButton, onClick = { if (!active) onSelect(mode) })
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(mode.label, Modifier.weight(1f), color = colors.onSurfaceContainer,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                RadioButton(selected = active, onClick = null, modifier = Modifier.clearAndSetSemantics {}, enabled = enabled)
             }
-            else -> Text("COUI 使用实色贴底导航。切回其他风格时恢复该风格已保存的底栏设置。",
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
     }
 }

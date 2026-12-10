@@ -1,23 +1,42 @@
 package com.ktwo.cts.ui.theme
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.unit.dp
 import com.ktwo.cts.data.KinAppearance
 import com.ktwo.cts.data.ThemeNavigation
 
-/** Pure presentation routing. Legacy floating/blur options must not leak into Miuix or COUI. */
-internal enum class BarPresentation { LEGACY_DOCKED, LEGACY_FLOATING, MIUIX_DOCKED, MIUIX_FLOATING, MIUIX_GLASS, COUI }
-
-internal fun KinAppearance.barPresentation(style: UiStyle): BarPresentation = when (style) {
-    UiStyle.MIUIX -> when (miuixNavigation) {
-        ThemeNavigation.DOCKED -> BarPresentation.MIUIX_DOCKED
-        ThemeNavigation.FLOATING -> BarPresentation.MIUIX_FLOATING
-        ThemeNavigation.GLASS -> BarPresentation.MIUIX_GLASS
-    }
-    UiStyle.COUI -> BarPresentation.COUI
-    UiStyle.GLASS, UiStyle.METRIC -> if (floating) BarPresentation.LEGACY_FLOATING else BarPresentation.LEGACY_DOCKED
+/** Layout and effects are separate: a glass dock never switches the active UI style. */
+internal fun KinAppearance.navigationMode(style: UiStyle): ThemeNavigation = when (style) {
+    UiStyle.GLASS -> glassNavigation ?: legacyNavigation()
+    UiStyle.METRIC -> metricNavigation ?: legacyNavigation()
+    UiStyle.MIUIX -> miuixNavigation
+    UiStyle.COUI -> couiNavigation
 }
 
-internal fun KinAppearance.capturesNavigationBackdrop(style: UiStyle): Boolean =
-    style.needsNavigationBackdrop(floating, glass) || barPresentation(style) == BarPresentation.MIUIX_GLASS
+private fun KinAppearance.legacyNavigation(): ThemeNavigation = when {
+    !floating -> ThemeNavigation.DOCKED
+    glass -> ThemeNavigation.GLASS
+    else -> ThemeNavigation.FLOATING
+}
+
+internal fun KinAppearance.glassCardsEnabled(style: UiStyle): Boolean = when (style) {
+    UiStyle.GLASS -> glassStyleCards
+    UiStyle.METRIC -> metricStyleCards
+    UiStyle.MIUIX -> miuixGlassCards
+    UiStyle.COUI -> couiGlassCards
+}
+
+internal fun ThemeNavigation.capturesNavigationBackdrop(visible: Boolean, available: Boolean): Boolean =
+    visible && available && this == ThemeNavigation.GLASS
+
+/** Check the usable width after system side insets, not the phone's nominal width. */
+internal fun ThemeNavigation.forBottomBarWidth(safeWidthDp: Int, style: UiStyle): ThemeNavigation {
+    val minimum = if (style == UiStyle.MIUIX && this == ThemeNavigation.FLOATING) 248 else 220
+    return if (this != ThemeNavigation.DOCKED && safeWidthDp < minimum) ThemeNavigation.DOCKED else this
+}
+
+// The same insets measurement that positions the overlay also keeps the final scroll item reachable.
+internal val LocalBottomOverlaySpace = compositionLocalOf { 0.dp }
 
 internal fun KinAppearance.displayedWallpaper(style: UiStyle): String = when {
     style == UiStyle.MIUIX && miuixWallpaper -> wallpaper

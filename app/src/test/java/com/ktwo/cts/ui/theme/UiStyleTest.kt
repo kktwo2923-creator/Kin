@@ -14,13 +14,8 @@ class UiStyleTest {
         listOf(null, "", "COUI", "other").forEach { assertSame(UiStyle.GLASS, UiStyle.fromKey(it)) }
     }
 
-    @Test fun `legacy effects only attach when requested and solid styles never capture`() {
-        UiStyle.entries.forEach { style ->
-            assertEquals(style in listOf(UiStyle.GLASS, UiStyle.METRIC), style.usesGlass)
-            for (floating in listOf(false, true)) for (blur in listOf(false, true)) {
-                assertEquals(style.usesGlass && floating && blur, style.needsNavigationBackdrop(floating, blur))
-            }
-        }
+    @Test fun `legacy layout identity is not a material capability`() {
+        assertEquals(listOf(UiStyle.GLASS, UiStyle.METRIC), UiStyle.entries.filter { it.usesGlass })
     }
 
     @Test fun `Miuix and COUI remain distinct in both themes and language does not select style`() {
