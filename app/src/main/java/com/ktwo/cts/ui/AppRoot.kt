@@ -48,6 +48,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 private data class TopDest(
     val route: String,
     val label: String,
+    val animeLabel: String,
     val icon: ImageVector,
 )
 
@@ -55,10 +56,10 @@ private data class TopDest(
 // 「功能」是一个聚合入口(hub), 把 监控 / 记录 / 应用 / 配置 / 智能调度高级设置 / 常规开关 收进去。
 // 「关于」承载版本信息/链接/检查更新/设置入口(App 级偏好在 about_setting 子页)。
 private val TABS = listOf(
-    TopDest("home",     "首页", CtsIcons.Speed),
-    TopDest("features", "功能", Icons.Outlined.GridView),
-    TopDest("logs",     "日志", CtsIcons.Logs),
-    TopDest("about",    "关于", Icons.Outlined.Info),
+    TopDest("home",     "首页", "基地", CtsIcons.Speed),
+    TopDest("features", "功能", "功能小站", Icons.Outlined.GridView),
+    TopDest("logs",     "日志", "日志簿", CtsIcons.Logs),
+    TopDest("about",    "关于", "关于我", Icons.Outlined.Info),
 )
 
 // 「功能」hub 下属的子页面: 选中它们时底栏仍高亮「功能」tab。
@@ -216,7 +217,7 @@ fun AppRoot() {
             bottomBar = {
                 if (!hideBottomBar) BottomBar(
                     backdrop = backdrop,
-                    items = TABS.map { it.label to it.icon },
+                    items = TABS.map { tab -> kinText(tab.label, tab.animeLabel) to tab.icon },
                     selectedIndex = selectedIndex,
                 ) { idx ->
                     val d = TABS[idx]

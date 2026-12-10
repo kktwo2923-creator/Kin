@@ -18,18 +18,21 @@ internal fun KinAiCurrentConfigCard(
     TonalCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("当前配置参数", Modifier.weight(1f).semantics { heading() },
+                Text(kinText("当前配置参数", "来看看当前配置"), Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = onRefresh, enabled = canRefresh, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("刷新")
                 }
             }
-            Text("运行模式：${reading?.modeLabel ?: if (refreshing) "读取本机状态中…" else "未确认"}",
-                style = MaterialTheme.typography.bodyLarge)
+            val modeLabel = reading?.modeLabel ?: if (refreshing) {
+                kinText("读取本机状态中…", "我还在读本机状态…")
+            } else "未确认"
+            Text("运行模式：$modeLabel", style = MaterialTheme.typography.bodyLarge)
             reading?.let { data ->
                 Text(data.modeNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val shown = data.applied ?: data.configured
-                if (shown == null) Text("暂未读到可调参数。", style = MaterialTheme.typography.bodyMedium)
+                if (shown == null) Text(kinText("暂未读到可调参数。", "唔，暂时没读到可调参数。"),
+                    style = MaterialTheme.typography.bodyMedium)
                 else {
                     HorizontalDivider()
                     Text(if (data.applied != null) "守护已加载" else "已保存配置 · 尚未确认生效",
@@ -39,7 +42,8 @@ internal fun KinAiCurrentConfigCard(
                         Text("待生效配置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Values(data.configured, null)
                     }
-                    Text(if (data.ready) "AI 仅建议调整以上三项，不会切换运行模式。"
+                    Text(if (data.ready) kinText("AI 仅建议调整以上三项，不会切换运行模式。",
+                             "AI 只给这三项出主意，不会切换运行模式哦。")
                          else "只有在配套模块的亮屏智能档中才能应用 AI 建议。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

@@ -107,7 +107,7 @@ fun AboutScreen(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("关于") },
+                title = { Text(kinText("关于", "关于我")) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = Color.Transparent,
@@ -145,6 +145,16 @@ fun AboutScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
+
+                if (LocalKinLanguage.current == KinLanguage.ANIME) {
+                    Text(
+                        "想认识我？从这儿看就好。",
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
 
                 Spacer(Modifier.height(28.dp))
 
@@ -218,7 +228,7 @@ fun AboutScreen(
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                         LinkRow(icon = Icons.Outlined.AutoAwesome, title = "智能版 · Pro") { onOpenPro() }
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        PrefNavRow(title = "活动", desc = "在线设备统计", onClick = onOpenActivity)
+                        PrefNavRow(title = "活动", desc = kinText("在线设备统计", "来看看有多少台设备在线～"), onClick = onOpenActivity)
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                         LinkRow(icon = Icons.AutoMirrored.Outlined.MenuBook, title = "使用文档") { onOpenDocs() }
                     }

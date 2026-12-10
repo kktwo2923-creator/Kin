@@ -185,6 +185,8 @@ fun AboutSettingScreen(
         ) {
             // —— 外观(对齐 OShin about_setting 的 App 级偏好) ——
             PrefGroup("外观") {
+                KinLanguagePreference()
+                PrefDivider()
                 PrefChipsRow(title = "视觉主题", desc = null) {
                     listOf("default" to "默认", "snow" to "K2娘").forEach { (key, label) ->
                         FilterChip(

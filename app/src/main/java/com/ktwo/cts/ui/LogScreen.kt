@@ -117,7 +117,7 @@ fun LogScreen() {
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("调度") },
+                title = { Text(kinText("调度", "调度日志")) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = Color.Transparent,
@@ -138,7 +138,7 @@ fun LogScreen() {
                 Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SectionTitle(if (smartOn) "全局模式 · 智能调度中" else "全局模式")
+                SectionTitle(if (smartOn) "全局模式 · 智能调度中" else kinText("全局模式", "全局模式选档"))
                 ModeGrid(selectedKey = globalMode, enabled = !smartOn) { sel ->
                     val prev = globalMode
                     globalMode = sel.key
@@ -171,7 +171,7 @@ fun LogScreen() {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("日志", modifier = Modifier.weight(1f))
+                    SectionTitle(kinText("日志", "日志簿"), modifier = Modifier.weight(1f))
                     IconButton(onClick = { scope.launch { loadFiles(); loadLines() } }) {
                         Icon(Icons.Outlined.Refresh, "刷新")
                     }
@@ -203,7 +203,7 @@ fun LogScreen() {
                     files.isEmpty() -> EmptyHint(
                         "未找到日志文件\n目录: ${RootShell.CTS_DIR}\n(需 Root 读取,模块运行后会生成日志)"
                     )
-                    lines.isEmpty() -> EmptyHint("该文件为空")
+                    lines.isEmpty() -> EmptyHint(kinText("该文件为空", "这份日志还是空的呢"))
                     else -> TonalCard(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = listState,

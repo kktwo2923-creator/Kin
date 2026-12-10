@@ -156,7 +156,10 @@ fun AutoModeScreen(
                         )
                     }
                     Text(
-                        "开启后,守护进程会自学习你的使用习惯,在省电/均衡/性能之间自动切换;下面的开关用来微调它的脾气。",
+                        kinText(
+                            "开启后,守护进程会自学习你的使用习惯,在省电/均衡/性能之间自动切换;下面的开关用来微调它的脾气。",
+                            "开启后会学你的使用习惯，在省电/均衡/性能间自动切档。想微调？看看下面的开关～",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

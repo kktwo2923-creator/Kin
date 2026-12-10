@@ -34,8 +34,10 @@ class QuickSwitchActivity : ComponentActivity() {
         setContent {
             val ctx = LocalContext.current
             val themeKey by Prefs.themeModeFlow(ctx).collectAsState(initial = "dynamic")
-            AppTheme(mode = ThemeMode.fromKey(themeKey)) {
-                QuickSwitchDialog(onDismiss = { finish() })
+            ProvideKinLanguage {
+                AppTheme(mode = ThemeMode.fromKey(themeKey)) {
+                    QuickSwitchDialog(onDismiss = { finish() })
+                }
             }
         }
     }
@@ -92,9 +94,19 @@ private fun QuickSwitchDialog(onDismiss: () -> Unit) {
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("快速切换模式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                if (smartOn) {
-                    Text(
+                val hint = if (smartOn) {
+                    kinText(
                         "智能调度开启中,正在自动选档,无法手动切换。\n请到 App 设置 → 智能调度 关闭智能模式后再手动切档。",
+                        "智能调度在自动选档，手动切不了哦。\n要手动切档，先到 App 设置 → 智能调度 关闭智能模式。",
+                    )
+                } else if (current.isNotEmpty()) {
+                    kinText("", "K2娘：想用哪一档？")
+                } else {
+                    ""
+                }
+                if (hint.isNotEmpty()) {
+                    Text(
+                        hint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

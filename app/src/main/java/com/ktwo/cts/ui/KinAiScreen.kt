@@ -47,6 +47,7 @@ private data class PendingAdvice(val request: String, val key: KinAiGuestProtoco
 @Composable
 fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Boolean = false) {
     val context = LocalContext.current
+    val language = LocalKinLanguage.current
     val scope = rememberCoroutineScope()
     var quota by remember { mutableStateOf<KinAiGuestProtocol.Quota?>(null) }
     var now by remember { mutableStateOf(Instant.now()) }
@@ -131,7 +132,7 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
         if (loading) return
         if (!unlocked) { onNeedPro(); return }
         scope.launch {
-            loading = true; action = "正在读取当前配置"
+            loading = true; action = language.pick("正在读取当前配置", "等一下，我在读当前配置…")
             try {
                 val s = KinAiTuning.readSnapshot()
                 if (validate(s)) surveyBase = s
@@ -154,14 +155,14 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
         if (useCloud && goal == null) { notice("提示词超长或含不支持的字符。", true); return }
         val preference = if (useCloud) KinAiPrompts.preference(prompt) else "balanced"
         scope.launch {
-            loading = true; action = "正在读取设备状态"; preview = null; notice("")
+            loading = true; action = language.pick("正在读取设备状态", "我在读设备状态呢…"); preview = null; notice("")
             try {
                 val snapshot = KinAiTuning.readSnapshot()
                 if (!validate(snapshot) || snapshot == null) return@launch
                 if (!useCloud) {
                     if (survey == null) return@launch
                     preview = KinAiTuning.preview(snapshot, survey)
-                    notice("问答预览已生成，尚未写入。")
+                    notice(language.pick("问答预览已生成，尚未写入。", "问答预览好啦，还没写入。"))
                     return@launch
                 }
                 if (!KinAiCurrentConfig.matchesLoaded(snapshot.values, snapshot.runtime)) {
@@ -178,7 +179,7 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                 }
                 val request = cached?.request ?: KinAiTuning.makeRequest(snapshot, preference, UUID.randomUUID().toString(), survey, goal)
                 pending = PendingAdvice(request, key)
-                action = "正在请求云端建议"
+                action = language.pick("正在请求云端建议", "等一下，云端建议正在请求中…")
                 when (val result = KinAiCloud.tune(context, request, snapshot.values)) {
                     is KinAiCloud.Result.Ok -> {
                         quota = result.value.quota; now = Instant.now()
@@ -187,7 +188,8 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                         if (advice == null) notice("建议未通过 Kin 参数校验，未修改。", true)
                         else {
                             preview = KinAiTuning.preview(snapshot, survey, advice)
-                            notice("已合并建议，先预览再确认；尚未改动参数。")
+                            notice(language.pick("已合并建议，先预览再确认；尚未改动参数。",
+                                "建议合好啦。先看预览再确认，参数还没动。"))
                         }
                     }
                     is KinAiCloud.Result.Error -> {
@@ -206,7 +208,7 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("AI 调节", Modifier.semantics { heading() }) },
+                title = { Text(kinText("AI 调节", "K2娘的 AI 调节"), Modifier.semantics { heading() }) },
                 navigationIcon = { IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回功能页")
                 } },
@@ -247,8 +249,10 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                         (visibleQuota?.remaining != 0 || pending != null),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("AI 调节") }
                     Text(if (!KinAiCloud.isConfigured) "当前版本未配置云建议接口；本地问答仍可使用。"
-                         else if (pending == null) "免登录 · 点按钮才发送提示词和必要的设备读数。建议先预览，确认才修改。"
-                         else "再次点「AI 调节」会重试同一请求，不重复扣有效次数。",
+                         else if (pending == null) kinText(
+                            "免登录 · 点按钮才发送提示词和必要的设备读数。建议先预览，确认才修改。",
+                            "不用登录。点了才发提示词和必要的设备读数。先预览，确认了才改哦。",
+                        ) else "再次点「AI 调节」会重试同一请求，不重复扣有效次数。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (loading) Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -68,7 +68,7 @@ fun FeaturesScreen(
         containerColor = Color.Transparent,
         topBar = {
             LargeTopAppBar(
-                title = { Text("功能") },
+                title = { Text(kinText("功能", "功能小站")) },
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.largeTopAppBarColors(
                     containerColor = Color.Transparent,
@@ -115,7 +115,10 @@ fun FeaturesScreen(
                     ),
                     FeatureItem(
                         Icons.Outlined.Insights, "智能监控",
-                        "智能调度实时状态: FSM/学习/温度/负载/频率",
+                        kinText(
+                            "智能调度实时状态: FSM/学习/温度/负载/频率",
+                            "来看看实时状态：FSM/学习/温度/负载/频率",
+                        ),
                         onClick = onOpenMonitor,
                     ),
                 ),
@@ -127,13 +130,13 @@ fun FeaturesScreen(
                 listOf(
                     FeatureItem(
                         Icons.Outlined.Layers, "悬浮窗管理器",
-                        "五个独立监视悬浮窗, 展开选择",
+                        kinText("五个独立监视悬浮窗, 展开选择", "五个独立监视窗，来挑挑看～"),
                         expands = true, // 弹出底部面板而非跳页, 尾部用向下箭头提示
                         onClick = { showOverlaySheet = true },
                     ),
                     FeatureItem(
                         Icons.Outlined.History, "电量记录",
-                        "充放电历史、功耗统计与续航估算",
+                        kinText("充放电历史、功耗统计与续航估算", "来翻翻充放电记录、功耗和续航估算"),
                         onClick = onOpenRecords,
                     ),
                     FeatureItem(
@@ -152,7 +155,7 @@ fun FeaturesScreen(
                 listOf(
                     FeatureItem(
                         Icons.Outlined.Apps, "应用策略",
-                        "单独设置，或多选应用批量设置场景",
+                        kinText("单独设置，或多选应用批量设置场景", "单选或多选，来给应用挑场景～"),
                         onClick = onOpenApps,
                     ),
                     FeatureItem(

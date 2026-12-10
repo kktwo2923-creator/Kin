@@ -81,11 +81,12 @@ fun RecordsScreen() {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        SectionTitle("功耗记录")
+        SectionTitle(kinText("功耗记录", "功耗记录册"))
         if (!data.valid) {
             TonalCard(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                    Text("正在记录… 攒够采样点后显示(约 1 分钟)",
+                    Text(kinText("正在记录… 攒够采样点后显示(约 1 分钟)",
+                        "正在记录呢，等采样攒够就显示（约 1 分钟）"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -96,8 +97,8 @@ fun RecordsScreen() {
                 Modifier.height(IntrinsicSize.Min),   // 两卡片等高: 取较高者的高度
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                SummaryCard("充电总结", data.charge, Modifier.weight(1f).fillMaxHeight()) { listType = true }
-                SummaryCard("放电总结", data.discharge, Modifier.weight(1f).fillMaxHeight()) { listType = false }
+                SummaryCard(kinText("充电总结", "充电小结"), data.charge, Modifier.weight(1f).fillMaxHeight()) { listType = true }
+                SummaryCard(kinText("放电总结", "放电小结"), data.discharge, Modifier.weight(1f).fillMaxHeight()) { listType = false }
             }
 
             if (data.etaOff != null || data.etaOn != null) {
@@ -195,7 +196,7 @@ private fun SessionListDialog(
                 }
                 if (rows.isEmpty()) {
                     Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                        Text("暂无记录", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(kinText("暂无记录", "这里还没有记录呢"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     LazyColumn(

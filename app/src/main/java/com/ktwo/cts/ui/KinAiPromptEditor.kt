@@ -48,6 +48,7 @@ private const val TEXT_ERROR = "$TEXT_LIMIT，不可包含控制字符或不可�
 @Composable
 internal fun KinAiPromptEditor(text: String, onTextChange: (String) -> Unit, enabled: Boolean) {
     val context = LocalContext.current.applicationContext
+    val language = LocalKinLanguage.current
     val scope = rememberCoroutineScope()
     var library by remember { mutableStateOf<KinAiPrompts.Library?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -101,7 +102,11 @@ internal fun KinAiPromptEditor(text: String, onTextChange: (String) -> Unit, ena
             try {
                 when (val result = KinAiPrompts.change(context, edit)) {
                     is KinAiPrompts.Result.Updated -> {
-                        notice = if (edit is KinAiPrompts.Edit.Delete) "已删除本机提示词。" else "已保存到本机。"
+                        notice = if (edit is KinAiPrompts.Edit.Delete) {
+                            language.pick("已删除本机提示词。", "本机提示词删掉了。")
+                        } else {
+                            language.pick("已保存到本机。", "存好啦，只存本机。")
+                        }
                         noticeError = false
                         if (edit is KinAiPrompts.Edit.Delete) deleteId = null else closeForm()
                     }
@@ -132,7 +137,7 @@ internal fun KinAiPromptEditor(text: String, onTextChange: (String) -> Unit, ena
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PromptHeading("推荐提示词")
+        PromptHeading(kinText("推荐提示词", "要不要试试这些提示词？"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             KinAiPrompts.builtIns.forEach { preset ->
                 PromptAction(preset.title, enabled, { onTextChange(preset.text) })
@@ -149,17 +154,19 @@ internal fun KinAiPromptEditor(text: String, onTextChange: (String) -> Unit, ena
             maxLines = 5,
             isError = normalized == null,
             supportingText = {
-                Text(if (normalized == null) TEXT_ERROR else "留空使用日常均衡。点击预设仅填入内容。")
+                Text(if (normalized == null) TEXT_ERROR else kinText("留空使用日常均衡。点击预设仅填入内容。",
+                    "留空就用日常均衡。点预设只填提示词哦。"))
             },
         )
 
-        PromptHeading("本机提示词")
+        PromptHeading(kinText("本机提示词", "本机提示词小本本"))
         when {
             loadFailed -> PromptFeedback("读取本机提示词失败。", error = true)
-            activeLibrary == null -> PromptFeedback("正在读取本机提示词…")
+            activeLibrary == null -> PromptFeedback(kinText("正在读取本机提示词…", "等一下，我在翻本机提示词…"))
             activeLibrary.readOnly -> PromptFeedback("本机提示词格式损坏或不受支持，原数据未改动。", error = true)
             else -> {
-                PromptFeedback(if (presets.isEmpty()) "还没有本机提示词，可保存当前内容。"
+                PromptFeedback(if (presets.isEmpty()) kinText("还没有本机提示词，可保存当前内容。",
+                        "小本本还空着。可以存下当前提示词哦。")
                     else "已保存 ${presets.size} / ${KinAiPrompts.MAX_PRESETS} 条，仅存于本机。")
                 if (activeLibrary.skippedRecords) PromptFeedback("已跳过无效或超出上限的记录。", error = true)
             }

@@ -154,8 +154,8 @@ fun AppsScreen(onBack: () -> Unit) {
                 title = {
                     val title = when {
                         selecting && keyboardVisible -> "已选 ${selected.size} 个应用"
-                        selecting -> "选择应用"
-                        else -> "应用策略"
+                        selecting -> kinText("选择应用", "挑选应用")
+                        else -> kinText("应用策略", "应用策略册")
                     }
                     Text(
                         title,
@@ -252,7 +252,10 @@ fun AppsScreen(onBack: () -> Unit) {
                             Text(
                                 if (selecting && onlySelected) "此处显示全部已选应用"
                                 else if (selecting) "切换搜索或筛选不会清空勾选"
-                                else "点应用单独设置，或点「多选」批量设置",
+                                else kinText(
+                                    "点应用单独设置，或点「多选」批量设置",
+                                    "来给应用挑个场景～点单个应用，或用「多选」批量设置。",
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -273,7 +276,7 @@ fun AppsScreen(onBack: () -> Unit) {
                     apps == null || profiles == null -> item(key = "loading") {
                         Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text("正在读取应用和场景…", Modifier.padding(top = 12.dp))
+                            Text(kinText("正在读取应用和场景…", "稍等哦，正在读取应用和场景…"), Modifier.padding(top = 12.dp))
                         }
                     }
                     filtered.isEmpty() -> item(key = "no_results") {

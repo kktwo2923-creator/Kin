@@ -156,7 +156,7 @@ fun AutoMonitorScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Spacer(Modifier.height(8.dp))
-        SectionTitle("智能调度监控")
+        SectionTitle(kinText("智能调度监控", "智能调度监控站"))
 
         val modeNow = mode
         val fsmLive = st.fsm.isNotBlank() && !st.fsm.equals("INACTIVE", ignoreCase = true)
@@ -299,7 +299,7 @@ fun AutoMonitorScreen() {
         }
 
         // AI 学习状态
-        SectionTitle("AI 学习")
+        SectionTitle(kinText("AI 学习", "AI 学习笔记"))
         TonalCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (st.daypart in 0..5) {
@@ -309,7 +309,7 @@ fun AutoMonitorScreen() {
                 MonRow("有效省电倾向", st.alpha?.toString() ?: "—")
                 st.batteryBias?.let { MonRow("手动省电偏移", it.toString()) }
                 if (st.learningWeight >= 0) MonBar("学习进度", st.learningWeight, 1000,
-                    if (st.learningOverride < 0) "自动跟随学习模型" else "手动学习影响权重")
+                    if (st.learningOverride < 0) kinText("自动跟随学习模型", "自动跟着学习模型走～") else "手动学习影响权重")
                 MonBar("模型置信度", st.conf, 1000, "由观察数据计算，不随手动进度伪造")
                 MonRow("睡眠时段", when {
                     st.nightSleep >= 0 && st.nightWake >= 0 && st.nightSamples >= 3 ->
@@ -322,7 +322,7 @@ fun AutoMonitorScreen() {
 
         // 实时指标。离开 auto / FSM 未激活时不展示数字(含同一快照里的 GPU/CPU/负载/屏幕)。
         // 仍在 auto 且快照 ageS>10 时数字保留, 但整卡灰显, 标题标「已过期」。
-        SectionTitle(if (expired) "实时指标 · 已过期" else "实时指标")
+        SectionTitle(if (expired) "实时指标 · 已过期" else kinText("实时指标", "实时指标一览"))
         if (metricsSuppressed) {
             TonalCard(modifier = Modifier.fillMaxWidth()) {
                 Text(

@@ -201,7 +201,7 @@ fun SmartPolicyScreen(
                     Button(
                         onClick = { if (onOpenAiSurvey != null) onOpenAiSurvey() else showSurvey = true },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("开始回答") }
+                    ) { Text(kinText("开始回答", "开始答题～")) }
                 }
 
                 // 历史记录(可展开)
@@ -227,7 +227,7 @@ fun SmartPolicyScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (entries.isEmpty()) {
                             Text(
-                                "暂无记录",
+                                kinText("暂无记录", "这里还没有记录呢"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

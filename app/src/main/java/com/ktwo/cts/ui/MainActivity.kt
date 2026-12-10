@@ -68,11 +68,13 @@ class MainActivity : ComponentActivity() {
                     LocalEnableFloatingBottomBar provides enableFloatingBar,
                     LocalEnableFloatingBottomBarBlur provides enableFloatingBarBlur,
                 ) {
-                    // 捐赠版:授权门(未激活→激活页);公益版:直接进入主界面
-                    if (BuildConfig.NO_LICENSE) {
-                        AppRoot()
-                    } else {
-                        LicenseGate { AppRoot() }
+                    ProvideKinLanguage {
+                        // 捐赠版:授权门(未激活→激活页);公益版:直接进入主界面
+                        if (BuildConfig.NO_LICENSE) {
+                            AppRoot()
+                        } else {
+                            LicenseGate { AppRoot() }
+                        }
                     }
                 }
             }

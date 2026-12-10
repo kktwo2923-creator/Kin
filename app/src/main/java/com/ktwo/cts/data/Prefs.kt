@@ -86,6 +86,9 @@ object Prefs {
         ctx.dataStore.edit { it[VISUAL_THEME_KEY] = if (key == "snow") "snow" else "default" }
     }
 
+    internal fun uiLanguageKeyFlow(ctx: Context): Flow<String?> = UiLanguagePreference.observe(ctx.dataStore)
+    internal suspend fun setUiLanguageKey(ctx: Context, key: String) = UiLanguagePreference.save(ctx.dataStore, key)
+
     fun themeModeFlow(ctx: Context): Flow<String> =
         ctx.dataStore.data.map { it[THEME_KEY] ?: "system" }
     suspend fun setThemeMode(ctx: Context, mode: String) {

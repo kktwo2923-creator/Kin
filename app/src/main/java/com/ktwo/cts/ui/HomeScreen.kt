@@ -88,6 +88,16 @@ fun HomeScreen() {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val greeting = kinText("", "K2娘：今天也一起加油吧～")
+            if (greeting.isNotEmpty()) {
+                Text(
+                    greeting,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             // 读不到当前模式时回退显示全局模式
             val shownMode = Mode.fromKey(currentMode.ifEmpty { globalMode })
             StatusHeroCard(
@@ -102,7 +112,7 @@ fun HomeScreen() {
                 else if (!moduleInstalled)
                     "未检测到调度模块"
                 else
-                    "服务已停止 · 打开开关启用接管",
+                    kinText("服务已停止 · 打开开关启用接管", "接管开关关着呢 · 要启用就打开它吧"),
                 badges = buildList {
                     if (enabled) add("运行中" to true) else add("已停止" to false)
                 },
