@@ -28,13 +28,15 @@ import kotlinx.coroutines.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun KinHomeHeader() {
+internal fun KinHomeHeader(
+    insets: WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+) {
     // Home shares its backdrop with the status bar and title in every layout. The solid
     // page headers used elsewhere would cover that backdrop and introduce a visible seam.
     TopAppBar(
         title = { Text("OnePlus V Pro", fontWeight = FontWeight.Bold) },
         expandedHeight = 64.dp,
-        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        windowInsets = insets,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
             scrolledContainerColor = Color.Transparent,

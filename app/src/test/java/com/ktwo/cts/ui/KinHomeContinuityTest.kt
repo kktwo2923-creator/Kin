@@ -3,14 +3,13 @@ package com.ktwo.cts.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Insets
 import android.os.Looper
 import android.view.View
-import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,7 +72,11 @@ class KinHomeContinuityTest {
                             drawRect(upperBand)
                             drawRect(lowerBand, Offset(0f, bandEdge), Size(size.width, size.height - bandEdge))
                         }) {
-                            Scaffold(containerColor = Color.Transparent, topBar = { KinHomeHeader() }) { inner ->
+                            Scaffold(
+                                containerColor = Color.Transparent,
+                                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                topBar = { KinHomeHeader(WindowInsets(sidePx, statusBarPx, sidePx, 0)) },
+                            ) { inner ->
                                 Spacer(Modifier.padding(inner).fillMaxWidth().height(1.dp).testTag(bodyTag))
                             }
                         }
@@ -93,16 +96,8 @@ class KinHomeContinuityTest {
             val layout = view.javaClass.getMethod("measureAndLayoutForTest")
             layout.invoke(view)
 
-            // Supply deterministic edge-to-edge insets to Compose after its real listener attaches.
-            // Dispatch to the content view, so Robolectric's window decor cannot consume them.
-            val statusBars = WindowInsets.Type.statusBars()
-            view.dispatchApplyWindowInsets(WindowInsets.Builder()
-                .setInsets(statusBars, Insets.of(0, statusBarPx, 0, 0))
-                .setVisible(statusBars, true)
-                .build())
-            Snapshot.sendApplyNotifications()
-            layout.invoke(view)
-
+            // The host supplies deterministic Compose insets to the same production header.
+            // This checks its layout consumption, not Android's device-specific inset dispatch.
             // Sweep both off-text edges, including y=24, 52, 63/65 and the actual inset-adjusted
             // header boundary. A one-pixel divider fails even when all measured bounds agree.
             val headerEnd = statusBarPx + 64
@@ -126,8 +121,9 @@ class KinHomeContinuityTest {
             val title = nodes.single {
                 it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "OnePlus V Pro" } == true
             }.boundsInRoot
-            assertTrue("${style.key} title must stay within the 64dp corridor below the status inset: $title",
-                title.width > 0f && title.height > 0f && title.top >= statusBarPx && title.bottom <= headerEnd)
+            assertTrue("${style.key} title must stay in the safe area: $title",
+                title.width > 0f && title.height > 0f && title.top >= statusBarPx && title.bottom <= headerEnd &&
+                    title.left >= sidePx && title.right <= widthPx - sidePx)
             val body = nodes.single { it.config.getOrNull(SemanticsProperties.TestTag) == bodyTag }.boundsInRoot
             assertEquals("${style.key} must apply the status bar inset exactly once", headerEnd.toFloat(), body.top, 0.5f)
         } finally {
@@ -144,6 +140,7 @@ class KinHomeContinuityTest {
         const val widthPx = 360
         const val heightPx = 800
         const val statusBarPx = 29
+        const val sidePx = 17
         const val bandEdge = 40f
         const val bodyTag = "kin.test.home-body"
         val upperBand = Color(0xFF35BDED)
