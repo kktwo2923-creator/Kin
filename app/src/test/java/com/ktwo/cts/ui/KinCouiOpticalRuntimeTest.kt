@@ -3,7 +3,6 @@ package com.ktwo.cts.ui
 import android.app.Application
 import android.os.Looper
 import android.view.View
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -15,8 +14,10 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -75,16 +76,15 @@ class KinCouiOpticalRuntimeTest {
     }
 
     private fun assertDock(content: @Composable (Int, (Int) -> Unit) -> Unit) {
-        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
-        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)
-        controller.start().postCreate(null).resume().visible().topActivityResumed(true)
         try {
             var composeView: View? = null
-            val selected = mutableIntStateOf(1)
+            val selection = MutableStateFlow(1)
             val delivered = mutableListOf<Int>()
             activity.setContent {
+                val selected by selection.collectAsState()
                 val view = LocalView.current
                 SideEffect { composeView = view }
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
@@ -94,9 +94,9 @@ class KinCouiOpticalRuntimeTest {
                         appearance = KinAppearance(style = UiStyle.COUI.key),
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                            content(selected.intValue) { index ->
+                            content(selected) { index ->
                                 delivered.add(index)
-                                selected.intValue = index
+                                selection.value = index
                             }
                         }
                     }
@@ -113,7 +113,6 @@ class KinCouiOpticalRuntimeTest {
                     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
                 }
                 val view = checkNotNull(composeView) { "Compose host did not attach" }
-                assertFalse("This host must not use a hardware-accelerated window", view.isHardwareAccelerated)
                 view.javaClass.getMethod("measureAndLayoutForTest").invoke(view)
                 val owner = view.javaClass.getMethod("getSemanticsOwner").invoke(view) as SemanticsOwner
                 val tabs = walk(owner.rootSemanticsNode)

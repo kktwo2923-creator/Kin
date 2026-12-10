@@ -75,7 +75,7 @@ class KinGlassStyleRuntimeTest {
         val activity = controller.get()
         val ctx = activity.applicationContext
         fun persisted() = runBlocking { withTimeout(5_000L) { Prefs.appearanceFlow(ctx).first() } }
-        var inTheme by mutableStateOf(false)
+        val themeVisible = kotlinx.coroutines.flow.MutableStateFlow(false)
         var themeVisits = 0
         try {
             runBlocking {
@@ -96,6 +96,7 @@ class KinGlassStyleRuntimeTest {
 
             activity.setContent {
                 val appearance by remember { Prefs.appearanceFlow(ctx) }.collectAsState(initial = baseline)
+                val inTheme by themeVisible.collectAsState()
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                     AppTheme(
                         mode = ThemeMode.fromKey(appearance.mode),
@@ -103,8 +104,8 @@ class KinGlassStyleRuntimeTest {
                         snowTheme = appearance.visual == "snow",
                         appearance = appearance,
                     ) {
-                        if (inTheme) KinThemeScreen(onBack = { inTheme = false })
-                        else AboutScreen(onOpenTheme = { themeVisits++; inTheme = true })
+                        if (inTheme) KinThemeScreen(onBack = { themeVisible.value = false })
+                        else AboutScreen(onOpenTheme = { themeVisits++; themeVisible.value = true })
                     }
                 }
             }
