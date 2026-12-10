@@ -49,6 +49,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -176,6 +177,14 @@ class KinGlassStyleRuntimeTest {
             runBlocking { Prefs.setWallpaperUri(ctx, fixture.absolutePath) }
             val saved = runBlocking { withTimeout(5_000L) { Prefs.appearanceFlow(ctx).first().wallpaper } }
             assertEquals(fixture.absolutePath, saved)
+            val decoded = decodeThemeWallpaper(ctx, saved, 520)
+            assertNotNull("Saved JPEG could not be decoded by the shared loader: ${fixture.length()} bytes", decoded)
+            requireNotNull(decoded).useBitmap { photo ->
+                assertEquals(36, photo.width)
+                assertEquals(54, photo.height)
+                assertTrue(android.graphics.Color.blue(photo.getPixel(18, 27)) > 170)
+            }
+            assertNull(decodeThemeWallpaper(ctx, "$saved.missing", 520))
             var active by mutableStateOf(UiStyle.GLASS)
             var miuixOptIn by mutableStateOf(false)
             act.setContent {
@@ -203,7 +212,7 @@ class KinGlassStyleRuntimeTest {
                     ui.noTag("kin.wallpaper.image")
                     miuixOptIn = true
                 }
-                val image = ui.tag("kin.wallpaper.image")
+                val image = ui.tag("kin.wallpaper.image", style.key)
                 assertTrue("${style.key} wallpaper bounds: ${image.boundsInRoot}",
                     image.boundsInRoot.width >= 359f && image.boundsInRoot.height >= 799f)
                 first.boundsInRoot.top
@@ -284,7 +293,7 @@ class KinGlassStyleRuntimeTest {
             "${if (window === decor) "activity" else window.javaClass.simpleName}: ${labels(n)} ${role(n)} " +
                 "selected=${n.config.getOrNull(SemanticsProperties.Selected)} " +
                 "toggle=${n.config.getOrNull(SemanticsProperties.ToggleableState)} " +
-                "click=${clickable(n)} ${n.boundsInRoot}"
+                "tag=${n.config.getOrNull(SemanticsProperties.TestTag)} click=${clickable(n)} ${n.boundsInRoot}"
         }
 
         private fun <T : Any> await(description: String, match: (List<Entry>) -> T?): T {
@@ -300,7 +309,7 @@ class KinGlassStyleRuntimeTest {
             entries.firstOrNull { ready(it.node) && label in labels(it.node) }?.node
         }
 
-        fun tag(value: String): SemanticsNode = await("tag $value") { entries ->
+        fun tag(value: String, style: String = ""): SemanticsNode = await("tag $value ($style)") { entries ->
             entries.firstOrNull { ready(it.node) && it.node.config.getOrNull(SemanticsProperties.TestTag) == value }?.node
         }
 

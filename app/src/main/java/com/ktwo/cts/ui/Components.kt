@@ -106,7 +106,8 @@ fun WallpaperBackground(
     val bitmap = rememberThemeWallpaper(wallpaperUri, 1920)
     val source = if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier
     val background = MaterialTheme.colorScheme.background
-    Box(modifier.fillMaxSize().then(source).background(background)) {
+    val applied = if (bitmap == null) Modifier else Modifier.testTag("kin.wallpaper.image")
+    Box(modifier.fillMaxSize().then(source).background(background).then(applied)) {
         if (bitmap == null) {
             AmbientBackground(Modifier.matchParentSize())
         } else {
@@ -114,7 +115,7 @@ fun WallpaperBackground(
                 bitmap = bitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize().testTag("kin.wallpaper.image"),
+                modifier = Modifier.matchParentSize(),
             )
             // Preserve the photo while keeping extreme light/dark areas behind glass content in check.
             val scrimAlpha = wallpaperScrimAlpha(isInDarkTheme())

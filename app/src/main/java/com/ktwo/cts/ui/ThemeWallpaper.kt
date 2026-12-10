@@ -57,25 +57,31 @@ private val ownedWallpaperName = Regex("wallpaper-[a-f0-9-]{36}\\.jpg")
 internal fun rememberThemeWallpaper(path: String, maxDimension: Int): ImageBitmap? = key(path, maxDimension) {
     val context = LocalContext.current.applicationContext
     val loaded by produceState<ImageBitmap?>(null, path, maxDimension) {
-        if (path.isBlank()) return@produceState
-        value = withContext(Dispatchers.IO) {
-            val file = File(path)
-            try {
-                fun decode(options: BitmapFactory.Options): Bitmap? {
-                    val stream = if (file.isAbsolute) file.inputStream()
-                                 else context.contentResolver.openInputStream(Uri.parse(path))
-                    return stream?.buffered()?.use { BitmapFactory.decodeStream(it, null, options) }
-                }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                decode(bounds)
-                val largest = maxOf(bounds.outWidth, bounds.outHeight)
-                if (minOf(bounds.outWidth, bounds.outHeight) <= 0 || largest > 65_535) return@withContext null
-                var sample = 1
-                while (largest / sample > maxDimension) sample *= 2
-                decode(BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-            } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { null }
-        }
+        value = withContext(Dispatchers.IO) { decodeThemeWallpaper(context, path, maxDimension)?.asImageBitmap() }
     }
     loaded
+}
+
+/** The caller owns the resulting bitmap. Invalid/missing photos select the existing theme backdrop. */
+internal fun decodeThemeWallpaper(context: Context, path: String, maxDimension: Int): Bitmap? {
+    if (path.isBlank() || maxDimension <= 0) return null
+    val file = File(path)
+    return try {
+        fun decode(options: BitmapFactory.Options): Bitmap? {
+            val stream = if (file.isAbsolute) file.inputStream()
+                         else context.contentResolver.openInputStream(Uri.parse(path))
+            return stream?.use { BitmapFactory.decodeStream(it, null, options) }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        decode(bounds)
+        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        if (minOf(bounds.outWidth, bounds.outHeight) <= 0 || largest > 65_535) return null
+        var sample = 1
+        while ((largest + sample - 1) / sample > maxDimension) sample *= 2
+        decode(BitmapFactory.Options().apply { inSampleSize = sample; inScaled = false })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
 }
