@@ -204,7 +204,8 @@ class KinGlassStyleRuntimeTest {
                     miuixOptIn = true
                 }
                 val image = ui.tag("kin.wallpaper.image")
-                assertTrue(image.boundsInRoot.width >= 359f && image.boundsInRoot.height >= 799f)
+                assertTrue("${style.key} wallpaper bounds: ${image.boundsInRoot}",
+                    image.boundsInRoot.width >= 359f && image.boundsInRoot.height >= 799f)
                 first.boundsInRoot.top
             }
             assertTrue(starts.toString(), starts.values.all { it in 71f..110f })

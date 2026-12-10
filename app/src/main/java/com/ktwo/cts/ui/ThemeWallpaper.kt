@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
@@ -58,20 +59,22 @@ internal fun rememberThemeWallpaper(path: String, maxDimension: Int): ImageBitma
     val loaded by produceState<ImageBitmap?>(null, path, maxDimension) {
         if (path.isBlank()) return@produceState
         value = withContext(Dispatchers.IO) {
-            runCatching {
-                fun decode(options: BitmapFactory.Options): Bitmap? = if (path.startsWith("/")) {
-                    BitmapFactory.decodeFile(path, options)
-                } else context.contentResolver.openInputStream(Uri.parse(path))?.use {
-                    BitmapFactory.decodeStream(it, null, options)
+            val file = File(path)
+            try {
+                fun decode(options: BitmapFactory.Options): Bitmap? {
+                    val stream = if (file.isAbsolute) file.inputStream()
+                                 else context.contentResolver.openInputStream(Uri.parse(path))
+                    return stream?.buffered()?.use { BitmapFactory.decodeStream(it, null, options) }
                 }
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 decode(bounds)
                 val largest = maxOf(bounds.outWidth, bounds.outHeight)
-                if (minOf(bounds.outWidth, bounds.outHeight) <= 0 || largest > 65_535) return@runCatching null
+                if (minOf(bounds.outWidth, bounds.outHeight) <= 0 || largest > 65_535) return@withContext null
                 var sample = 1
                 while (largest / sample > maxDimension) sample *= 2
                 decode(BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-            }.getOrNull()
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { null }
         }
     }
     loaded
