@@ -1,5 +1,6 @@
 package com.ktwo.cts.ui
 
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -54,8 +55,11 @@ import com.ktwo.cts.ui.theme.LocalUiStyle
 import com.ktwo.cts.ui.theme.forBottomBarWidth
 import com.ktwo.cts.ui.theme.glassCardsEnabled
 import com.ktwo.cts.ui.theme.navigationMode
-import com.ktwo.cts.ui.theme.capturesNavigationBackdrop
+import com.ktwo.cts.ui.theme.DockOptics
+import com.ktwo.cts.ui.theme.UiStyle
+import com.ktwo.cts.ui.theme.dockOptics
 import com.ktwo.cts.ui.theme.displayedWallpaper
+import com.itos.coui.backdrop.couiBackdrop
 import com.ktwo.cts.updater.UpdateAvailableDialog
 import com.ktwo.cts.updater.UpdateChecker
 import com.ktwo.cts.updater.UpdateScreen
@@ -222,13 +226,19 @@ fun AppRoot() {
         val sideSpace = with(density) { (sideInsets.getLeft(this, direction) + sideInsets.getRight(this, direction)).toDp() }
         val navigation = appearance.navigationMode(style).forBottomBarWidth((maxWidth - sideSpace).value.toInt(), style)
         val hideBottomBar = curDestRoute in FULLSCREEN_ROUTES
-        val backdrop = if (navigation.capturesNavigationBackdrop(!hideBottomBar, view.isHardwareAccelerated)) {
+        val hardware = view.isHardwareAccelerated
+        val sdk = Build.VERSION.SDK_INT
+        val couiOptics = if (sdk >= 34 && style == UiStyle.COUI &&
+            dockOptics(style, navigation, !hideBottomBar, hardware, sdk, couiRendererReady = true) == DockOptics.COUI_KIT
+        ) rememberCouiNavigationOptics(surfaceColor)?.takeIf { it.available } else null
+        val optics = dockOptics(style, navigation, !hideBottomBar, hardware, sdk, couiOptics != null)
+        val backdrop = if (optics == DockOptics.LEGACY_GLASS) {
             rememberLayerBackdrop {
                 drawRect(surfaceColor)
                 drawContent()
             }
         } else null
-        val overlaysPage = !hideBottomBar && backdrop != null && curDestRoute in BOTTOM_OVERLAY_ROUTES
+        val overlaysPage = optics != DockOptics.NONE && curDestRoute in BOTTOM_OVERLAY_ROUTES
         // 选中项: 子页面(监控/记录/应用/配置/智能高级)一律高亮「功能」tab。
         val selectedIndex = run {
             val onFeatureSub = curDestRoute != null &&
@@ -246,6 +256,7 @@ fun AppRoot() {
                     navigation = navigation,
                     items = TABS.map { tab -> kinText(tab.label, tab.animeLabel) to tab.icon },
                     selectedIndex = selectedIndex,
+                    couiOptics = couiOptics,
                 ) { idx ->
                     val d = TABS[idx]
                     if (d.route != entry?.destination?.route) {
@@ -265,8 +276,11 @@ fun AppRoot() {
                 Modifier
                     .fillMaxSize()
                     .then(
-                        if (backdrop != null) Modifier.layerBackdrop(backdrop)
-                        else Modifier
+                        when {
+                            couiOptics != null -> Modifier.couiBackdrop(couiOptics.backdrop)
+                            backdrop != null -> Modifier.layerBackdrop(backdrop)
+                            else -> Modifier
+                        }
                     )
             ) {
                 WallpaperBackground(hazeState, wallpaperUri = wallpaperUri)

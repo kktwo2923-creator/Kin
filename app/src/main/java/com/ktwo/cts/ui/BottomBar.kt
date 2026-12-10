@@ -1,5 +1,6 @@
 package com.ktwo.cts.ui
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ internal fun BottomBar(
     navigation: ThemeNavigation,
     items: List<Pair<String, ImageVector>>,
     selectedIndex: Int,
+    couiOptics: CouiNavigationOptics? = null,
     onSelect: (Int) -> Unit,
 ) {
     val style = LocalUiStyle.current
@@ -46,8 +48,12 @@ internal fun BottomBar(
         ThemeNavigation.DOCKED -> DockedBottomBar(style, items, selectedIndex, onSelect)
         ThemeNavigation.FLOATING -> SolidFloatingBottomBar(style, items, selectedIndex, onSelect)
         ThemeNavigation.GLASS -> {
-            if (backdrop != null) GlassBottomBar(backdrop, items, selectedIndex, onSelect)
-            else SolidFloatingBottomBar(style, items, selectedIndex, onSelect)
+            when {
+                style == UiStyle.COUI && Build.VERSION.SDK_INT >= 34 && couiOptics?.available == true ->
+                    CouiOpticalBottomBar(couiOptics, items, selectedIndex, onSelect)
+                style != UiStyle.COUI && backdrop != null -> GlassBottomBar(backdrop, items, selectedIndex, onSelect)
+                else -> SolidFloatingBottomBar(style, items, selectedIndex, onSelect)
+            }
         }
     }
 }

@@ -371,6 +371,11 @@ private fun ThemeChromeCard(
 ) {
     Card(Modifier.fillMaxWidth()) {
         ThemeGroupTitle("底栏与材质", "当前风格：${style.label}。各风格分别保存，切换风格时恢复各自设置。", Icons.Outlined.Settings)
+        if (style == UiStyle.COUI) {
+            Text("液态玻璃使用 COUI-Kit 跟手光和实时材质。Android 14 起支持；不可用时保留实色导航。",
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
+        }
         DockStyleOptions(state.navigationMode(style), enabled, onNavigation)
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         SwitchPreference(

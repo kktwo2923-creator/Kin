@@ -45,9 +45,9 @@ val ctsModuleUrl: String = cfg("ctsModuleUrl", "https://github.com/kktwo2923-cre
 
 android {
     namespace = "com.ktwo.cts"
-    // miuix-blur 0.9.2 要求 compileSdk 37 (同 SukiSU-Ultra)
+    // COUI-Kit 17.0.0 requires compileSdk >= 37.1; keep Android runtime targets unchanged.
     compileSdk {
-        version = release(37) { minorApiLevel = 0 }
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
@@ -55,7 +55,7 @@ android {
         // iOS26 液态玻璃依赖 AGSL RuntimeShader(Android 13+), 不再适配低版本
         minSdk = 33
         targetSdk = 35
-        versionCode = 20221
+        versionCode = 20222
         // Keep the public version fixed until the user requests a version change.
         versionName = "2.2.6"
         vectorDrawables { useSupportLibrary = true }
@@ -175,6 +175,8 @@ dependencies {
     // Same HCT/dynamic scheme version already used by Miuix.
     implementation("com.materialkolor:material-color-utilities:4.1.1")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.2")
+    // Pinned upstream optical renderer and spotlight; Kin still owns its navigation.
+    implementation("io.github.itoseo:coui:17.0.0") { exclude(group = "androidx.navigation3") }
 
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
     implementation("com.github.topjohnwu.libsu:service:6.0.0")
