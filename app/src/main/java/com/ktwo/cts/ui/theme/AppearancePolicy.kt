@@ -42,4 +42,5 @@ internal fun KinAppearance.displayedWallpaper(style: UiStyle): String = when (st
     UiStyle.MIUIX -> if (miuixWallpaper) wallpaper else ""
 }
 
-internal val KinAppearance.miuixWallpaperOverlayAlpha: Float get() = 0.73f
+/** Keep text readable over extreme photos without hiding them or fading the controls. */
+internal fun wallpaperScrimAlpha(dark: Boolean): Float = if (dark) 0.78f else 0.80f

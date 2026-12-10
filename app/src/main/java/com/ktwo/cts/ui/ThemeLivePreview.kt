@@ -40,7 +40,7 @@ import com.ktwo.cts.ui.theme.UiStyle
 import com.ktwo.cts.ui.theme.cardAlphaPercent
 import com.ktwo.cts.ui.theme.displayedWallpaper
 import com.ktwo.cts.ui.theme.glassCardsEnabled
-import com.ktwo.cts.ui.theme.miuixWallpaperOverlayAlpha
+import com.ktwo.cts.ui.theme.wallpaperScrimAlpha
 import com.ktwo.cts.ui.theme.navigationMode
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -121,7 +121,6 @@ internal fun ThemeSample(
         onPrimaryContainer = roles.onPrimaryContainer, dividerLine = roles.outlineVariant,
     )
     val style = UiStyle.fromKey(appearance.style)
-    val miuix = style == UiStyle.MIUIX
     val navigation = appearance.navigationMode(style)
     val floated = navigation != ThemeNavigation.DOCKED
     val glassCards = appearance.glassCardsEnabled(style)
@@ -142,7 +141,8 @@ internal fun ThemeSample(
     ) {
         if (shownWallpaper != null) {
             Image(shownWallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (miuix) Box(Modifier.fillMaxSize().background(c.background.copy(alpha = appearance.miuixWallpaperOverlayAlpha)))
+            val scrim = wallpaperScrimAlpha(LocalDarkMode.current)
+            Box(Modifier.fillMaxSize().background(c.background.copy(alpha = scrim)))
         } else {
             AmbientBackground(Modifier.fillMaxSize())
         }

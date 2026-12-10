@@ -48,6 +48,7 @@ class KinPaletteTest {
             check("onPrimary/primary", s.onPrimary, s.primary, 4.5)
             check("onPrimaryContainer/primaryContainer", s.onPrimaryContainer, s.primaryContainer, 4.5)
             check("onSecondaryContainer/secondaryContainer", s.onSecondaryContainer, s.secondaryContainer, 4.5)
+            check("onTertiary/tertiary", s.onTertiary, s.tertiary, 4.5)
             check("onError/error", s.onError, s.error, 4.5)
             check("primary/background", s.primary, s.background, 3.0)
             // Miuix 组件(主题设置、关于页、底栏)读的是转换后的角色

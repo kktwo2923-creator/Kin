@@ -62,6 +62,7 @@ import com.ktwo.cts.ui.theme.MiuixCardRadius
 import com.ktwo.cts.ui.theme.MiuixCardShape
 import com.ktwo.cts.ui.theme.UiStyle
 import com.ktwo.cts.ui.theme.glassCardsEnabled
+import com.ktwo.cts.ui.theme.wallpaperScrimAlpha
 import com.ktwo.cts.ui.theme.groupInset
 import com.ktwo.cts.ui.theme.isInDarkTheme
 import dev.chrisbanes.haze.HazeInputScale
@@ -116,7 +117,7 @@ fun WallpaperBackground(
                 modifier = Modifier.matchParentSize().testTag("kin.wallpaper.image"),
             )
             // Preserve the photo while keeping extreme light/dark areas behind glass content in check.
-            val scrimAlpha = if (isInDarkTheme()) 0.50f else 0.42f
+            val scrimAlpha = wallpaperScrimAlpha(isInDarkTheme())
             Box(Modifier.matchParentSize().background(background.copy(alpha = scrimAlpha)))
         }
     }
@@ -175,7 +176,6 @@ half4 main(float2 coord) {
     float edge = -d;
     float t = clamp(1.0 - edge / band, 0.0, 1.0);
     float2 dir = c / max(length(c), 1.0);
-    // R/G/B 用略不同折射率采样产生色散(iOS26 标志性彩色镶边)
     // R/G/B 用略不同折射率采样产生色散(iOS26 标志性彩色镶边)
     float pull = t * t * 14.0;
     half4 col;

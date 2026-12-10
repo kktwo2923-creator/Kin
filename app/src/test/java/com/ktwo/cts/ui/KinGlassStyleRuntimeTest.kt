@@ -2,7 +2,6 @@ package com.ktwo.cts.ui
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -165,15 +164,18 @@ class KinGlassStyleRuntimeTest {
         val ctl = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val act = ctl.get()
         val ctx = act.applicationContext
-        val fixture = File(ctx.cacheDir, "kin-photo-test.png")
+        val album = File(ctx.filesDir, "theme-wallpapers").apply { mkdirs() }
+        val fixture = File(album, "wallpaper-96550c54-9dc6-41c8-9368-e9a396c58733.jpg")
         try {
             Bitmap.createBitmap(36, 54, Bitmap.Config.ARGB_8888).useBitmap { photo ->
                 photo.eraseColor(android.graphics.Color.rgb(64, 131, 207))
-                fixture.outputStream().use { assertTrue(photo.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                fixture.outputStream().use { assertTrue(photo.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
             }
-            runBlocking { importThemeWallpaper(ctx, Uri.fromFile(fixture)) }
+            // Windows Robolectric has no Android ImageDecoder provider bridge. Seed the exact
+            // private JPEG/pointer format produced by the picker, then test real decoding and layout.
+            runBlocking { Prefs.setWallpaperUri(ctx, fixture.absolutePath) }
             val saved = runBlocking { withTimeout(5_000L) { Prefs.appearanceFlow(ctx).first().wallpaper } }
-            assertTrue(saved.isNotBlank() && saved != fixture.absolutePath && File(saved).isFile)
+            assertEquals(fixture.absolutePath, saved)
             var active by mutableStateOf(UiStyle.GLASS)
             var miuixOptIn by mutableStateOf(false)
             act.setContent {

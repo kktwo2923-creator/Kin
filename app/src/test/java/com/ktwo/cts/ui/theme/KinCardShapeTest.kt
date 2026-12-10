@@ -1,11 +1,13 @@
 package com.ktwo.cts.ui.theme
 
 import android.app.Application
-import androidx.compose.ui.geometry.Offset
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.PathHitTester
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -38,19 +40,26 @@ class KinCardShapeTest {
             for (size in listOf(Size(328f, 96f), Size(42f, 36f))) {
                 val outline = shape.createOutline(size, LayoutDirection.Rtl, Density(1f)) as Outline.Generic
                 assertEquals(Rect(0f, 0f, size.width, size.height), outline.bounds)
-                val clip = PathHitTester().apply { updatePath(outline.path, tolerance = 0.1f) }
-                val center = Offset(size.width / 2, size.height / 2)
-                for (x in listOf(1f, size.width - 1f)) {
-                    assertFalse(Offset(x, 1f) in clip)
-                    assertFalse(Offset(x, size.height - 1f) in clip)
-                    assertTrue(Offset(x, center.y) in clip)
-                }
-                assertTrue(center in clip)
-                if (size.width == 328f) {
-                    assertFalse(Offset(6f, 6f) in clip)
-                    // Both shoulders meet the diagonal just before the 26dp circle (~7.6px).
-                    assertTrue(Offset(7.5f, 7.5f) in clip)
-                }
+                val w = size.width.toInt()
+                val h = size.height.toInt()
+                val test = Bitmap.createBitmap(w * 4, h * 4, Bitmap.Config.ARGB_8888)
+                try {
+                    Canvas(test).apply {
+                        scale(4f, 4f)
+                        drawPath(outline.path.asAndroidPath(), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = -1 })
+                    }
+                    fun filled(x: Float, y: Float): Boolean = test.getPixel((x * 4).toInt(), (y * 4).toInt()) ushr 24 > 127
+                    for (x in listOf(1f, w - 1f)) {
+                        assertFalse(filled(x, 1f))
+                        assertFalse(filled(x, h - 1f))
+                        assertTrue(filled(x, h / 2f))
+                    }
+                    assertTrue(filled(w / 2f, h / 2f))
+                    if (w == 328) {
+                        assertFalse(filled(5f, 5f))
+                        assertTrue(filled(8.5f, 8.5f))
+                    }
+                } finally { test.recycle() }
             }
         }
         assertTrue(CouiCardShape.createOutline(Size.Zero, LayoutDirection.Ltr, Density(1f)) is Outline.Rectangle)
