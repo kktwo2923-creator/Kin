@@ -104,6 +104,16 @@ fun WallpaperBackground(
     modifier: Modifier = Modifier,
 ) {
     val bitmap = rememberThemeWallpaper(wallpaperUri, 1920)
+    WallpaperBackgroundLayer(hazeState = hazeState, bitmap = bitmap, modifier = modifier)
+}
+
+/** Same production image/scrim composable, also reachable from an off-device host fixture. */
+@Composable
+internal fun WallpaperBackgroundLayer(
+    hazeState: HazeState?,
+    bitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
     val source = if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier
     val background = MaterialTheme.colorScheme.background
     val applied = if (bitmap == null) Modifier else Modifier.testTag("kin.wallpaper.image")

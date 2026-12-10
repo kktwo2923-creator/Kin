@@ -12,6 +12,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.ui.theme.displayedWallpaper
 import java.io.File
@@ -181,11 +182,10 @@ class KinGlassStyleRuntimeTest {
             assertEquals(fixture.absolutePath, saved)
             val decoded = decodeThemeWallpaper(ctx, saved, 520)
             assertNotNull("Saved JPEG could not be decoded by the shared loader: ${fixture.length()} bytes", decoded)
-            requireNotNull(decoded).useBitmap { photo ->
-                assertEquals(36, photo.width)
-                assertEquals(54, photo.height)
-                assertTrue(android.graphics.Color.blue(photo.getPixel(18, 27)) > 170)
-            }
+            val image = requireNotNull(decoded).asImageBitmap()
+            assertEquals(36, decoded.width)
+            assertEquals(54, decoded.height)
+            assertTrue(android.graphics.Color.blue(decoded.getPixel(18, 27)) > 170)
             assertNull(decodeThemeWallpaper(ctx, "$saved.missing", 520))
             // Separate host surfaces avoid testing a background through a full-screen Scaffold's
             // accessibility occlusion. Interactive setting changes are covered by the preceding test.
@@ -220,7 +220,7 @@ class KinGlassStyleRuntimeTest {
                             AppTheme(mode = ThemeMode.LIGHT, uiStyle = style, snowTheme = true, appearance = appearance) {
                                 val bg = androidx.compose.material3.MaterialTheme.colorScheme.background
                                 androidx.compose.runtime.SideEffect { roleBackground.set(bg.toArgb()) }
-                                WallpaperBackground(null, appearance.displayedWallpaper(style))
+                                WallpaperBackgroundLayer(null, image)
                             }
                         }
                     }
