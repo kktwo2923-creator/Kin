@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.ui.theme.displayedWallpaper
 import java.io.File
@@ -187,14 +188,18 @@ class KinGlassStyleRuntimeTest {
             assertNull(decodeThemeWallpaper(ctx, "$saved.missing", 520))
             var active by mutableStateOf(UiStyle.GLASS)
             var miuixOptIn by mutableStateOf(false)
+            var inspectWallpaper by mutableStateOf(false)
+            val roleBackground = java.util.concurrent.atomic.AtomicInteger()
             act.setContent {
                 val appearance = KinAppearance(style = active.key, visual = "snow", wallpaper = saved,
                     miuixWallpaper = miuixOptIn)
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                     AppTheme(mode = ThemeMode.LIGHT, uiStyle = active, snowTheme = true, appearance = appearance) {
+                        val bg = androidx.compose.material3.MaterialTheme.colorScheme.background
+                        androidx.compose.runtime.SideEffect { roleBackground.set(bg.toArgb()) }
                         Box(Modifier.fillMaxSize()) {
                             WallpaperBackground(null, appearance.displayedWallpaper(active))
-                            Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                            if (!inspectWallpaper) Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
                                 topBar = { KinHomeHeader() }) { pad ->
                                 Box(Modifier.padding(pad).padding(top = 8.dp).fillMaxWidth().height(60.dp)
                                     .testTag("kin.test.first-card.${active.key}"))
@@ -206,8 +211,13 @@ class KinGlassStyleRuntimeTest {
             val ui = Host(act)
             val starts = UiStyle.entries.associateWith { style ->
                 active = style
-                val first = ui.tag("kin.test.first-card.${style.key}")
+                inspectWallpaper = false
+                val first = ui.tag("kin.test.first-card.${style.key}").boundsInRoot.top
                 ui.node("OnePlus V Pro")
+                // The Android semantics tree prunes fully covered siblings, including the background
+                // behind a transparent full-screen Scaffold. Inspect the identical production layer alone.
+                inspectWallpaper = true
+                ui.noTag("kin.test.first-card.${style.key}")
                 if (style == UiStyle.MIUIX) {
                     ui.noTag("kin.wallpaper.image")
                     miuixOptIn = true
@@ -215,7 +225,13 @@ class KinGlassStyleRuntimeTest {
                 val image = ui.tag("kin.wallpaper.image", style.key)
                 assertTrue("${style.key} wallpaper bounds: ${image.boundsInRoot}",
                     image.boundsInRoot.width >= 359f && image.boundsInRoot.height >= 799f)
-                first.boundsInRoot.top
+                val px = ui.centerPixel()
+                val bg = roleBackground.get()
+                val delta = listOf(16, 8, 0).maxOf { shift ->
+                    kotlin.math.abs(((px shr shift) and 255) - ((bg shr shift) and 255))
+                }
+                assertTrue("${style.key} actual photo must alter background pixel, delta=$delta", delta >= 12)
+                first
             }
             assertTrue(starts.toString(), starts.values.all { it in 71f..110f })
             assertTrue(starts.toString(), starts.values.max() - starts.values.min() <= 1f)
@@ -316,6 +332,15 @@ class KinGlassStyleRuntimeTest {
         fun noTag(value: String) {
             repeat(4) { tick() }
             assertTrue(tree().none { it.node.config.getOrNull(SemanticsProperties.TestTag) == value })
+        }
+
+        fun centerPixel(): Int {
+            repeat(2) { tick() }
+            val bitmap = Bitmap.createBitmap(360, 800, Bitmap.Config.ARGB_8888)
+            return try {
+                decor.draw(android.graphics.Canvas(bitmap))
+                bitmap.getPixel(180, 400)
+            } finally { bitmap.recycle() }
         }
 
         fun control(label: String, expectedRole: Role? = null, value: String? = null) = await("control $label / $value") { entries ->
