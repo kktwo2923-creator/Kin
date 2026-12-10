@@ -202,7 +202,8 @@ internal fun CouiOpticalBottomBar(
                                 translate(current.bounds.left, current.bounds.top) {
                                     scale(current.scaleX, current.scaleY,
                                         pivot = Offset(bounds.width / 2f, bounds.height / 2f)) {
-                                        inset(right = size.width - bounds.width, bottom = size.height - bounds.height) {
+                                        inset(left = 0f, top = 0f,
+                                            right = size.width - bounds.width, bottom = size.height - bounds.height) {
                                             clipPath(path) { draw(this) }
                                         }
                                     }
