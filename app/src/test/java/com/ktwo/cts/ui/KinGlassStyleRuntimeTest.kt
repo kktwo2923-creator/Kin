@@ -187,52 +187,54 @@ class KinGlassStyleRuntimeTest {
                 assertTrue(android.graphics.Color.blue(photo.getPixel(18, 27)) > 170)
             }
             assertNull(decodeThemeWallpaper(ctx, "$saved.missing", 520))
-            var active by mutableStateOf(UiStyle.GLASS)
-            var miuixOptIn by mutableStateOf(false)
-            var inspectWallpaper by mutableStateOf(false)
-            val roleBackground = java.util.concurrent.atomic.AtomicInteger()
-            act.setContent {
-                val appearance = KinAppearance(style = active.key, visual = "snow", wallpaper = saved,
-                    miuixWallpaper = miuixOptIn)
-                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                    AppTheme(mode = ThemeMode.LIGHT, uiStyle = active, snowTheme = true, appearance = appearance) {
-                        val bg = androidx.compose.material3.MaterialTheme.colorScheme.background
-                        androidx.compose.runtime.SideEffect { roleBackground.set(bg.toArgb()) }
-                        Box(Modifier.fillMaxSize()) {
-                            WallpaperBackground(null, appearance.displayedWallpaper(active))
-                            if (!inspectWallpaper) Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                                topBar = { KinHomeHeader() }) { pad ->
-                                Box(Modifier.padding(pad).padding(top = 8.dp).fillMaxWidth().height(60.dp)
-                                    .testTag("kin.test.first-card.${active.key}"))
+            // Separate host surfaces avoid testing a background through a full-screen Scaffold's
+            // accessibility occlusion. Interactive setting changes are covered by the preceding test.
+            val starts = mutableMapOf<UiStyle, Float>()
+            for (style in UiStyle.entries) {
+                val home = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+                try {
+                    home.get().setContent {
+                        CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                            AppTheme(mode = ThemeMode.LIGHT, uiStyle = style, snowTheme = true,
+                                appearance = KinAppearance(style = style.key)) {
+                                Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                    topBar = { KinHomeHeader() }) { pad ->
+                                    Box(Modifier.padding(pad).padding(top = 8.dp).fillMaxWidth().height(60.dp)
+                                        .testTag("kin.test.first-card.${style.key}"))
+                                }
                             }
                         }
                     }
-                }
-            }
-            val ui = Host(act)
-            val starts = UiStyle.entries.associateWith { style ->
-                active = style
-                inspectWallpaper = false
-                val first = ui.tag("kin.test.first-card.${style.key}").boundsInRoot.top
-                ui.node("OnePlus V Pro")
-                // The Android semantics tree prunes fully covered siblings, including the background
-                // behind a transparent full-screen Scaffold. Inspect the identical production layer alone.
-                inspectWallpaper = true
-                ui.noTag("kin.test.first-card.${style.key}")
-                if (style == UiStyle.MIUIX) {
-                    ui.noTag("kin.wallpaper.image")
-                    miuixOptIn = true
-                }
-                val image = ui.tag("kin.wallpaper.image", style.key)
-                assertTrue("${style.key} wallpaper bounds: ${image.boundsInRoot}",
-                    image.boundsInRoot.width >= 359f && image.boundsInRoot.height >= 799f)
-                val px = ui.centerPixel()
-                val bg = roleBackground.get()
-                val delta = listOf(16, 8, 0).maxOf { shift ->
-                    kotlin.math.abs(((px shr shift) and 255) - ((bg shr shift) and 255))
-                }
-                assertTrue("${style.key} actual photo must alter background pixel, delta=$delta", delta >= 12)
-                first
+                    val ui = Host(home.get())
+                    starts[style] = ui.tag("kin.test.first-card.${style.key}").boundsInRoot.top
+                    ui.node("OnePlus V Pro")
+                } finally { home.pause().stop().destroy() }
+                val backgroundHost = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+                val roleBackground = java.util.concurrent.atomic.AtomicInteger()
+                try {
+                    val appearance = KinAppearance(style = style.key, visual = "snow", wallpaper = saved,
+                        miuixWallpaper = style == UiStyle.MIUIX)
+                    assertEquals(saved, appearance.displayedWallpaper(style))
+                    backgroundHost.get().setContent {
+                        CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                            AppTheme(mode = ThemeMode.LIGHT, uiStyle = style, snowTheme = true, appearance = appearance) {
+                                val bg = androidx.compose.material3.MaterialTheme.colorScheme.background
+                                androidx.compose.runtime.SideEffect { roleBackground.set(bg.toArgb()) }
+                                WallpaperBackground(null, appearance.displayedWallpaper(style))
+                            }
+                        }
+                    }
+                    val ui = Host(backgroundHost.get())
+                    val image = ui.tag("kin.wallpaper.image", style.key)
+                    assertTrue("${style.key} wallpaper bounds: ${image.boundsInRoot}",
+                        image.boundsInRoot.width >= 359f && image.boundsInRoot.height >= 799f)
+                    val px = ui.centerPixel()
+                    val bg = roleBackground.get()
+                    val delta = listOf(16, 8, 0).maxOf { shift ->
+                        kotlin.math.abs(((px shr shift) and 255) - ((bg shr shift) and 255))
+                    }
+                    assertTrue("${style.key} photo must alter actual background pixel, delta=$delta", delta >= 12)
+                } finally { backgroundHost.pause().stop().destroy() }
             }
             assertTrue(starts.toString(), starts.values.all { it in 71f..110f })
             assertTrue(starts.toString(), starts.values.max() - starts.values.min() <= 1f)
