@@ -89,14 +89,17 @@ class KinPaletteTest {
     @Test fun `card alpha and glow are independent per style`() {
         val a = KinAppearance(glassStyleCardAlpha = 35, couiCardAlpha = 90)
         assertEquals(35, a.cardAlphaPercent(UiStyle.GLASS))
-        assertEquals(20, a.cardAlphaPercent(UiStyle.MIUIX))
+        assertEquals(60, a.cardAlphaPercent(UiStyle.MIUIX))
         assertEquals(90, a.cardAlphaPercent(UiStyle.COUI))
         val d = KinAppearance()
         for (style in UiStyle.entries) {
-            assertEquals(20, d.cardAlphaPercent(style))
+            assertEquals(if (style == UiStyle.MIUIX) 60 else 20, d.cardAlphaPercent(style))
             assertTrue(d.showsAmbientGlow(style))
             assertTrue(!d.copy(ambientGlow = false).showsAmbientGlow(style))
         }
+        assertEquals(20, d.copy(miuixCardAlpha = 20).cardAlphaPercent(UiStyle.MIUIX))
+        assertEquals(82, d.copy(miuixCardAlpha = 82).cardAlphaPercent(UiStyle.MIUIX))
+        assertEquals(20, d.copy(miuixCardAlpha = 82).cardAlphaPercent(UiStyle.COUI))
         assertTrue(!d.copy(miuixGlassCards = false).showsAmbientGlow(UiStyle.MIUIX))
         assertTrue(!d.copy(couiGlassCards = false).showsAmbientGlow(UiStyle.COUI))
     }

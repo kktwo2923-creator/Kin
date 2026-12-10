@@ -81,9 +81,11 @@ internal fun KinAppearance.storedCardAlpha(style: UiStyle): Int? = when (style) 
     UiStyle.COUI -> couiCardAlpha
 }
 
+private const val MIUIX_DEFAULT_CARD_ALPHA = 60
+
 /** Only glass-card tint alpha changes; text, icons and the navigation dock remain independent. */
 internal fun KinAppearance.cardAlphaPercent(style: UiStyle): Int =
-    storedCardAlpha(style) ?: KinAppearance.DEFAULT_CARD_ALPHA
+    storedCardAlpha(style) ?: if (style == UiStyle.MIUIX) MIUIX_DEFAULT_CARD_ALPHA else KinAppearance.DEFAULT_CARD_ALPHA
 
 /** 柔光只铺在会透出背景的地方: 两种玻璃布局, 或开了玻璃卡片的 Miuix / COUI。 */
 internal fun KinAppearance.showsAmbientGlow(style: UiStyle): Boolean =

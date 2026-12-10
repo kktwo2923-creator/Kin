@@ -20,7 +20,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.ui.theme.LocalUiStyle
 import com.ktwo.cts.ui.theme.UiStyle
@@ -52,7 +51,6 @@ internal fun DesignHeader(
     onBack: (() -> Unit)? = null,
     backLabel: String = "返回",
     miuixScroll: MiuixScroll? = null,
-    compactHeight: Dp? = null,
     legacy: @Composable () -> Unit,
 ) {
     val style = LocalUiStyle.current
@@ -74,11 +72,6 @@ internal fun DesignHeader(
             MiuixLargeBar(title = title, color = colors.background, titleColor = colors.onSurface,
                 largeTitleColor = colors.onSurface, modifier = modifier, navigationIcon = back,
                 scrollBehavior = miuixScroll, defaultWindowInsetsPadding = false)
-        } else if (compactHeight != null) {
-            Box(modifier.heightIn(min = compactHeight), contentAlignment = Alignment.Center) {
-                MiuixSmallBar(title = title, color = colors.background, titleColor = colors.onSurface,
-                    modifier = Modifier.fillMaxWidth(), navigationIcon = back, defaultWindowInsetsPadding = false)
-            }
         } else {
             MiuixSmallBar(title = title, color = colors.background, titleColor = colors.onSurface,
                 modifier = modifier, navigationIcon = back, defaultWindowInsetsPadding = false)
@@ -93,7 +86,7 @@ internal fun DesignHeader(
                 Text(title, Modifier.fillMaxWidth().padding(horizontal = style.groupInset, vertical = 16.dp)
                     .semantics { heading() }, style = MaterialTheme.typography.headlineLarge, color = colors.onSurface)
             } else {
-                Row(Modifier.fillMaxWidth().heightIn(min = compactHeight ?: 56.dp).padding(horizontal = 4.dp),
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (onBack != null) back() else Spacer(Modifier.width(12.dp))
                     Text(title, Modifier.weight(1f).padding(vertical = 8.dp).semantics { heading() },
@@ -103,10 +96,7 @@ internal fun DesignHeader(
                     Spacer(Modifier.width(if (onBack != null && style == UiStyle.COUI) 48.dp else 12.dp))
                 }
             }
-            if (style == UiStyle.COUI && compactHeight == null) HorizontalDivider(color = colors.outlineVariant)
-        }
-        if (style == UiStyle.COUI && compactHeight != null) {
-            HorizontalDivider(modifier = Modifier.align(Alignment.BottomCenter), color = colors.outlineVariant)
+            if (style == UiStyle.COUI) HorizontalDivider(color = colors.outlineVariant)
         }
     }
 }
