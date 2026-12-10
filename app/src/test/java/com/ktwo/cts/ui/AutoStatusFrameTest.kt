@@ -17,7 +17,10 @@ class AutoStatusFrameTest {
         assertEquals("", st.policyReason)
         assertNull(st.oiface)
         assertEquals(-1, st.temp)
-        assertEquals(-1, st.alpha)
+        // An unknown alpha is null; a daemon-supplied -1 is a real signed value.
+        assertNull(st.alpha)
+        assertNull(AutoStatus.parse("alpha=invalid\n").alpha)
+        assertEquals(-1, AutoStatus.parse("alpha=-1\n").alpha)
     }
 
     @Test
