@@ -1,9 +1,4 @@
-// 线程分配(设备调优, M5) —— Metric 式布局:
-//   冲突检测横幅 → 通用配置(启用/模式/权重) → 普通 App 线程分配(启用/应用黑名单)
-//   → 游戏线程分配(启用/自适应/实时调度/游戏库) → 线程规则管理(绑核/优先级/实时线程 三合一)。
-// 顶栏 ⓘ 弹「线程分配说明」; 选 App 弹层为草稿式多选(搜索 + 底部「确认选择 (N)」才落盘)。
-// 游戏库里绿色名字 = 有预设/规则配置的游戏(Metric 同款约定)。
-// 智能版(Pro)功能: 未解锁时整页引导解锁, 开关点击跳转付费页(参照 AutoModeScreen 门控写法)。
+// 游戏线程分配由支持协议的 Kin 守护执行；独立的旧线程规则工具不参与游戏开关/游戏库下发。
 package com.ktwo.cts.ui.threadalloc
 
 import android.content.pm.ApplicationInfo
@@ -22,7 +17,6 @@ import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -30,7 +24,6 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,14 +41,12 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
-import com.ktwo.cts.data.ThreadAllocCfg
+import com.ktwo.cts.data.GameAffinityConfig
 import com.ktwo.cts.data.ThreadAllocDaemonCfg
 import com.ktwo.cts.data.ThreadAllocRuleStore
-import com.ktwo.cts.data.ThreadAllocator
 import com.ktwo.cts.ui.SectionTitle
 import com.ktwo.cts.ui.TonalCard
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -74,49 +65,40 @@ fun ThreadAllocScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    val enabled by ThreadAllocCfg.enabledFlow(ctx).collectAsState(initial = false)
-    val mode by ThreadAllocCfg.modeFlow(ctx).collectAsState(initial = ThreadAllocCfg.MODE_AFFINITY)
-    val appEnabled by ThreadAllocCfg.appEnabledFlow(ctx).collectAsState(initial = false)
-    val gameEnabled by ThreadAllocCfg.gameEnabledFlow(ctx).collectAsState(initial = false)
-    val gameAdaptive by ThreadAllocCfg.gameAdaptiveFlow(ctx).collectAsState(initial = false)
-    val gameRt by ThreadAllocCfg.gameRtFlow(ctx).collectAsState(initial = false)
-    val gameWeight by ThreadAllocCfg.gameWeightFlow(ctx).collectAsState(initial = false)
-    val gamePkgs by ThreadAllocCfg.gamePkgsFlow(ctx).collectAsState(initial = emptySet())
-    val blacklistPkgs by ThreadAllocCfg.blacklistPkgsFlow(ctx).collectAsState(initial = emptySet())
     val ruleMap by ThreadAllocRuleStore.flow(ctx).collectAsState(initial = emptyMap())
+    var result by remember { mutableStateOf<ThreadAllocDaemonCfg.Result?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    val ready = result as? ThreadAllocDaemonCfg.Result.Ready
+    val gamePkgs = ready?.state?.gamePkgs.orEmpty()
+    val blacklistPkgs = ready?.state?.blacklistPkgs.orEmpty()
+    val canEdit = ready != null && !saving
 
-    var bigCores by remember { mutableStateOf<List<Int>>(emptyList()) }
     var presetPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
     var conflicts by remember { mutableStateOf<List<TaConflict>>(emptyList()) }
     var showGamePicker by remember { mutableStateOf(false) }
     var showBlacklistPicker by remember { mutableStateOf(false) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
     var gameLibExpanded by rememberSaveable { mutableStateOf(false) }
-    // 把总开关 + 游戏库 + 黑名单同步进守护 config.json 的 Function.ThreadAlloc 段(守护据此持续绑核)。
-    // 先落 DataStore 再从 DataStore 读最新值写盘, 避免连续勾选时用到过期的 compose 状态;
-    // 内部 runCatching + IO 线程, 无 root 时静默失败, 不打断用户。
-    suspend fun syncDaemon() {
-        runCatching {
-            ThreadAllocDaemonCfg.sync(
-                ctx,
-                enabled = ThreadAllocCfg.enabled(ctx),
-                gamePkgs = ThreadAllocCfg.gamePkgsFlow(ctx).first(),
-                rtEnabled = ThreadAllocCfg.gameRtFlow(ctx).first(),   // 实时调度开关 → rt_enable
-                blacklistPkgs = ThreadAllocCfg.blacklistPkgsFlow(ctx).first(),
-                weightEnabled = ThreadAllocCfg.gameWeightFlow(ctx).first(),   // 权重配置 → weight_enable
-            )
-            // 补推一次当前规则: 用户可能先建好规则、再打开开关; 确保守护拿到最新规则文件。
-            ThreadAllocRuleStore.syncToDaemon(ctx)
-            com.ktwo.cts.data.ThreadPrioRuleStore.syncToDaemon(ctx)
+
+    LaunchedEffect(proUnlocked, revision) {
+        result = if (proUnlocked) ThreadAllocDaemonCfg.load(ctx) else null
+    }
+    fun save(edit: GameAffinityConfig.Edit) {
+        if (!proUnlocked || saving || result !is ThreadAllocDaemonCfg.Result.Ready) return
+        saving = true
+        scope.launch {
+            try {
+                result = ThreadAllocDaemonCfg.save(ctx, edit)
+            } finally {
+                saving = false
+            }
         }
     }
 
-    // 进页一次: 大核识别 + 预设包名集合 + 冲突检测, 全部后台跑, 失败静默
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val b = runCatching { ThreadAllocator.bigCoreCpus() }.getOrDefault(emptyList())
-            val pp = runCatching { ThreadAllocRuleStore.bundledPresetPkgs(ctx) }.getOrDefault(emptySet())
-            withContext(Dispatchers.Main) { bigCores = b; presetPkgs = pp }
+        presetPkgs = withContext(Dispatchers.IO) {
+            runCatching { ThreadAllocRuleStore.bundledPresetPkgs(ctx) }.getOrDefault(emptySet())
         }
         conflicts = runCatching { TaConflictDetect.detect() }.getOrDefault(emptyList())
     }
@@ -182,7 +164,7 @@ fun ThreadAllocScreen(
                         Column(Modifier.weight(1f)) {
                             Text("智能版功能", fontWeight = FontWeight.Medium)
                             Text(
-                                "线程分配属于智能版, 解锁后即可把游戏渲染线程固定到大核",
+                                "游戏线程分配属于智能版；解锁后需使用支持游戏亲和的 Kin 模块",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -193,126 +175,53 @@ fun ThreadAllocScreen(
                 }
             }
 
-            // ── 通用配置 ──
-            SectionTitle("通用配置")
-            TonalCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    TaSwitchRow(
-                        "启用线程分配",
-                        if (bigCores.isEmpty()) "把重负载线程归拢到性能更强的核心"
-                        else "已识别大核: CPU ${bigCores.joinToString("/")} · 重负载线程将归拢到这些核心",
-                        checked = enabled && proUnlocked,
-                        proUnlocked = proUnlocked, onNeedPro = onNeedPro,
-                    ) { v -> scope.launch { ThreadAllocCfg.setEnabled(ctx, v); syncDaemon() } }
-                    HorizontalDivider()
-                    // 模式: 亲和 / 迁移(Metric 同款分段选择)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("模式", fontWeight = FontWeight.Medium)
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = mode == ThreadAllocCfg.MODE_AFFINITY,
-                                onClick = {
-                                    if (!proUnlocked) onNeedPro()
-                                    else scope.launch { ThreadAllocCfg.setMode(ctx, ThreadAllocCfg.MODE_AFFINITY) }
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            ) { Text("亲和") }
-                            SegmentedButton(
-                                selected = mode == ThreadAllocCfg.MODE_MIGRATION,
-                                onClick = {
-                                    if (!proUnlocked) onNeedPro()
-                                    else scope.launch { ThreadAllocCfg.setMode(ctx, ThreadAllocCfg.MODE_MIGRATION) }
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            ) { Text("迁移") }
-                        }
-                        Text(
-                            if (mode == ThreadAllocCfg.MODE_MIGRATION)
-                                "迁移策略即将支持, 当前版本仍按亲和(绑核)方式生效。"
-                            else "亲和 = 强制绑定核心放置, 理论上表现更好; 迁移 = 允许调度器按需搬移, 帧率可能更稳。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (mode == ThreadAllocCfg.MODE_MIGRATION) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    HorizontalDivider()
-                    TaSwitchRow(
-                        "权重配置",
-                        "把绑到大核的关键线程移入独立算力组抬高 CPU 权重(cpu.shares), 高负载下更抢得到算力",
-                        checked = gameWeight && proUnlocked,
-                        proUnlocked = proUnlocked, onNeedPro = onNeedPro,
-                    ) { v -> scope.launch { ThreadAllocCfg.setGameWeight(ctx, v); syncDaemon() } }
-                }
-            }
-
-            // ── 普通 App 线程分配 ──
-            SectionTitle("普通 App 线程分配")
-            TonalCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    TaSwitchRow(
-                        "启用线程分配",
-                        "把前台普通应用的渲染类线程归拢到合适核心, 滑动更跟手",
-                        checked = appEnabled && proUnlocked,
-                        proUnlocked = proUnlocked, onNeedPro = onNeedPro,
-                    ) { v -> scope.launch { ThreadAllocCfg.setAppEnabled(ctx, v) } }
-                    HorizontalDivider()
-                    TaNavRow(
-                        icon = Icons.Outlined.Block,
-                        title = "应用黑名单",
-                        desc = if (blacklistPkgs.isEmpty()) "已选择的 App 不会执行线程分配"
-                               else "已选择的 App 不会执行线程分配 · 已选 ${blacklistPkgs.size} 个",
-                    ) { if (!proUnlocked) onNeedPro() else showBlacklistPicker = true }
-                }
-            }
-
-            // ── 游戏线程分配 ──
             SectionTitle("游戏线程分配")
             TonalCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     TaSwitchRow(
                         "启用线程分配",
-                        "游戏在前台时, 把渲染/引擎线程固定到大核",
-                        checked = gameEnabled && proUnlocked,
+                        "需要启用 Kin 无障碍。只调整游戏库中已确认在亮屏前台的渲染与引擎线程。",
+                        checked = proUnlocked && ready?.state?.enabled == true,
                         proUnlocked = proUnlocked, onNeedPro = onNeedPro,
-                    ) { v -> scope.launch { ThreadAllocCfg.setGameEnabled(ctx, v) } }
+                        enabled = !proUnlocked || canEdit,
+                    ) { save(GameAffinityConfig.Edit.Enable(it)) }
+
+                    val status = if (!proUnlocked) null else when (val r = result) {
+                        null -> "正在读取 Kin 模块与游戏设置…"
+                        ThreadAllocDaemonCfg.Result.Unsupported -> "当前模块未启用或不支持游戏线程分配。请更新并启用 Kin 模块后重试。"
+                        is ThreadAllocDaemonCfg.Result.Error -> r.message
+                        is ThreadAllocDaemonCfg.Result.Ready -> if (saving) "正在保存…" else r.warning
+                    }
+                    if (status != null) {
+                        Text(status, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (proUnlocked && !saving && result != null) {
+                            TextButton(onClick = { result = null; revision++ }) { Text("重新读取") }
+                        }
+                    }
                     HorizontalDivider()
-                    TaSwitchRow(
-                        "自适应分配",
-                        "对没有预设配置的游戏尝试按核心布局自适应分配(普通 App 始终自适应)",
-                        checked = gameAdaptive && proUnlocked,
-                        proUnlocked = proUnlocked, onNeedPro = onNeedPro,
-                        enabled = gameEnabled || !proUnlocked,
-                    ) { v -> scope.launch { ThreadAllocCfg.setGameAdaptive(ctx, v) } }
-                    HorizontalDivider()
-                    TaSwitchRow(
-                        "实时调度",
-                        "提高关键线程优先级(SCHED_FIFO/RR), 减少高负载下的调度延迟。规则在「线程规则管理」里配",
-                        checked = gameRt && proUnlocked,
-                        proUnlocked = proUnlocked, onNeedPro = onNeedPro,
-                        enabled = gameEnabled || !proUnlocked,
-                    ) { v -> scope.launch { ThreadAllocCfg.setGameRt(ctx, v); syncDaemon() } }
-                    HorizontalDivider()
-                    // ── 游戏库(Metric 式): 标题 + 编辑按钮 + 已选游戏平铺, 绿色名字 = 有预设配置 ──
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Outlined.SportsEsports, contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                        Icon(Icons.Outlined.SportsEsports, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("游戏库", fontWeight = FontWeight.Medium)
                             Text(
-                                if (gamePkgs.isEmpty()) "还没有添加游戏"
-                                else "已选 ${gamePkgs.size} 款 · 绿色名字 = 有预设配置",
+                                when {
+                                    !canEdit && ready == null -> "模块设置可用后即可编辑"
+                                    gamePkgs.isEmpty() -> "还没有添加游戏"
+                                    else -> "已选 ${gamePkgs.size} 款 · 绿色名字 = 有独立规则或预设"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        FilledTonalButton(onClick = {
-                            if (!proUnlocked) onNeedPro() else showGamePicker = true
-                        }) { Text("编辑游戏库") }
+                        FilledTonalButton(
+                            enabled = !proUnlocked || canEdit,
+                            onClick = { if (!proUnlocked) onNeedPro() else showGamePicker = true },
+                        ) { Text("编辑游戏库") }
                     }
-                    if (gamePkgs.isNotEmpty()) {
+                    if (proUnlocked && gamePkgs.isNotEmpty()) {
                         GameLibraryFlow(
                             pkgs = gamePkgs,
                             presetPkgs = remember(presetPkgs, ruleMap) {
@@ -322,6 +231,14 @@ fun ThreadAllocScreen(
                             onToggleExpand = { gameLibExpanded = !gameLibExpanded },
                         )
                     }
+                    HorizontalDivider()
+                    TaNavRow(
+                        icon = Icons.Outlined.Block,
+                        title = "应用黑名单",
+                        desc = if (blacklistPkgs.isEmpty()) "即使在游戏库中，黑名单应用也不会执行游戏亲和"
+                               else "已选 ${blacklistPkgs.size} 个应用 · 此列表优先于游戏库",
+                        enabled = !proUnlocked || canEdit,
+                    ) { if (!proUnlocked) onNeedPro() else showBlacklistPicker = true }
                 }
             }
 
@@ -338,9 +255,7 @@ fun ThreadAllocScreen(
             }
 
             Text(
-                "开启后由 Kin 守护在后台持续生效: 有「线程规则」的应用按规则逐线程绑核; " +
-                    "游戏库中的游戏在前台且未配规则时, 自动把渲染线程绑到大核; " +
-                    "黑名单中的应用一律不做线程分配。改规则即时热重载, 无需重启。",
+                "普通 App 线程分配、实时调度、迁移和 CPU 权重不属于此游戏亲和功能。旧偏好保留，不参与这个开关。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -356,18 +271,8 @@ fun ThreadAllocScreen(
             title = { Text("线程分配说明") },
             text = {
                 Text(
-                    "模式:\n" +
-                        "亲和, 理论上表现更好, 强制绑定核心放置\n" +
-                        "迁移, 帧率可能更稳定(即将支持)\n\n" +
-                        "自适应分配:\n" +
-                        "对没有预设配置的游戏尝试按核心布局自适应分配(普通 App 始终自适应)\n\n" +
-                        "实时调度:\n" +
-                        "将关键线程切到实时队列(SCHED_FIFO/RR), 以减少高负载下的调度延迟, 极端情况可能出现卡死\n\n" +
-                        "权重配置:\n" +
-                        "把绑到大核的关键线程移入独立算力组(cpu.shares)抬高 CPU 权重, 高负载下更抢得到算力\n\n" +
-                        "应用黑名单:\n" +
-                        "黑名单中的应用一律不执行线程分配(即使配了规则)\n\n" +
-                        "游戏库显示绿色名字的是有预设配置的游戏",
+                    "游戏线程分配默认关闭。支持协议的 Kin 守护仅在确认游戏处于前台时，调整识别出的渲染或引擎线程的 CPU 亲和性。\n\n" +
+                        "先从游戏库选择需要的游戏。应用黑名单优先于游戏库。旧的通用、实时调度和权重偏好不会被改动，也不会由该开关启用。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -378,24 +283,24 @@ fun ThreadAllocScreen(
     }
 
     // ── 选 App 弹层(草稿式, 底部「确认选择 (N)」才落盘) ──
-    if (showGamePicker) {
+    if (showGamePicker && proUnlocked && canEdit) {
         AppPickerSheet(
             title = "编辑游戏库",
             initial = gamePkgs,
             onConfirm = { picked ->
                 showGamePicker = false
-                scope.launch { ThreadAllocCfg.setGamePkgs(ctx, picked); syncDaemon() }
+                save(GameAffinityConfig.Edit.Games(picked))
             },
             onDismiss = { showGamePicker = false },
         )
     }
-    if (showBlacklistPicker) {
+    if (showBlacklistPicker && proUnlocked && canEdit) {
         AppPickerSheet(
             title = "应用黑名单",
             initial = blacklistPkgs,
             onConfirm = { picked ->
                 showBlacklistPicker = false
-                scope.launch { ThreadAllocCfg.setBlacklistPkgs(ctx, picked); syncDaemon() }
+                save(GameAffinityConfig.Edit.Blacklist(picked))
             },
             onDismiss = { showBlacklistPicker = false },
         )
@@ -559,13 +464,14 @@ private fun TaNavRow(
     icon: ImageVector,
     title: String,
     desc: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import com.ktwo.cts.BuildConfig
 import com.ktwo.cts.R
 import com.ktwo.cts.data.Mode
+import com.ktwo.cts.data.ModeDispatchGate
 import com.ktwo.cts.data.Prefs
 import com.ktwo.cts.data.PrefsExt
 import com.ktwo.cts.license.License
@@ -168,11 +169,14 @@ class ScheduleService : Service() {
     }
 
     private suspend fun dispatchScreenOff() {
-        applyAndUpdate("powersave", "(灭屏)")
+        if (!screenOn) applyAndUpdate("powersave", "(灭屏)")
     }
 
     private suspend fun applyAndUpdate(mode: String, reason: String) {
-        val ok = RootShell.applyMode(mode)
+        if (!Prefs.enabled(this@ScheduleService)) return
+        val result = withContext(Dispatchers.IO) { RootShell.applyScheduledMode(mode) }
+        if (result == ModeDispatchGate.Outcome.Skipped) return
+        val ok = result == ModeDispatchGate.Outcome.Applied
         if (ok) lastDispatched = mode
         val label = Mode.fromKey(mode).label
         updateNotification("${if (ok) "✓" else "✗"} $label · $reason")

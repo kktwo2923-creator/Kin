@@ -1,15 +1,18 @@
 package com.ktwo.cts.service
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import com.ktwo.cts.root.RootShell
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 无障碍服务:监听窗口焦点变化(TYPE_WINDOW_STATE_CHANGED),把前台包名推给 daemon
@@ -30,13 +33,17 @@ class AppSwitchService : AccessibilityService() {
     private val focusProbe = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "kin-focus-probe").apply { isDaemon = true }
     }
-    private val focusProbeRunning = AtomicBoolean(false)
-    @Volatile private var lastFocusProbeAtMs = 0L
+    private val focusGate = FocusProbeGate()
     private var lastPkg: String = ""
-    private val focusPoll = object : Runnable {
-        override fun run() {
-            if (isInteractive()) probeWindowFocus()
-            main.postDelayed(this, FOCUS_POLL_MS)
+    private var connected = false
+    private var receiverRegistered = false
+    private val screenEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!connected) return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> stopScreenWork()
+                Intent.ACTION_SCREEN_ON -> startScreenWork()
+            }
         }
     }
     // 切换动画期间 windows 可能暂时仍返回旧的最大窗口；保留明确的窗口状态事件包名，
@@ -64,25 +71,21 @@ class AppSwitchService : AccessibilityService() {
     private fun shouldIgnore(pkg: String): Boolean =
         pkg.isEmpty() || !pkg.contains('.') || pkg in ignore
 
-    /** 通过系统 mFocusedApp 复核当前窗口焦点，最多每秒发起一次，单次命令 1 秒硬超时。 */
+    /** 切换时按需复核，稳定时仅低频兜底。后台只取数据，是否采纳交回主线程。 */
     private fun probeWindowFocus() {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastFocusProbeAtMs < 1_000L) return
-        if (!focusProbeRunning.compareAndSet(false, true)) return
-        lastFocusProbeAtMs = now
+        if (!connected || !isInteractive()) return
+        val ticket = focusGate.begin(SystemClock.elapsedRealtime()) ?: return
         focusProbe.execute {
-            try {
+            val pkg = runCatching {
                 val out = RootShell.execTimed(1,
-                    "dumpsys window visible-apps 2>/dev/null | grep -m1 'mFocusedApp='")
-                val pkg = Regex("\\bu\\d+\\s+([A-Za-z][A-Za-z0-9._]+)/")
-                    .find(out)?.groupValues?.getOrNull(1)
-                if (!pkg.isNullOrBlank() && !shouldIgnore(pkg) && pkg != lastPkg && isInteractive()) {
-                    main.post { push(pkg) }
+                    "dumpsys -t 1 window visible-apps 2>/dev/null | grep -m1 'mFocusedApp='")
+                FOCUSED_PACKAGE.find(out)?.groupValues?.get(1)
+            }.getOrNull()
+            main.post {
+                val current = focusGate.finish(ticket)
+                if (current && connected && isInteractive() && !shouldIgnore(pkg.orEmpty())) {
+                    push(pkg, fromProbe = true)
                 }
-            } catch (_: Throwable) {
-                // WMS 取不到时继续使用 AccessibilityEvent/窗口列表，不阻断服务。
-            } finally {
-                focusProbeRunning.set(false)
             }
         }
     }
@@ -92,17 +95,16 @@ class AppSwitchService : AccessibilityService() {
     // lastPkg 是旧应用, 盲推会让 daemon 永远以为"推送新鲜且没换应用" —— 心跳自检后最多 2s 自愈。
     private val heartbeat = object : Runnable {
         override fun run() {
-            // 息屏跳过重推(只保留轻量 Handler 计时, 不做 root 写 / 不唤醒 daemon); 亮屏后下一拍自然恢复。
-            if (isInteractive()) {
-                // 窗口状态事件比切换动画期间的窗口列表快；优先消费事件包名，
-                // 避免旧的最大窗口把新前台覆盖回上一个应用。
-                val eventPkg = pendingEventPkg
-                pendingEventPkg = null
-                val cur = eventPkg ?: mainAppFromWindows()
-                if (cur != null && cur != lastPkg) push(cur)
-                else if (lastPkg.isNotEmpty()) RootShell.pushTopApp(lastPkg)  // 仅刷新鲜度
-                maybePushHeadroom()   // P2-⑧ ADPF 热余量: 与前台推送同栖(守护存活时本服务仍在跑)
+            if (!connected || !isInteractive()) return
+            // 只有事件或窗口仍证实这个包时才续期；取不到窗口时让守护自然回退。
+            val eventPkg = pendingEventPkg
+            pendingEventPkg = null
+            val cur = eventPkg ?: mainAppFromWindows()
+            if (cur != null) {
+                if (cur != lastPkg) push(cur) else RootShell.pushTopApp(cur)
             }
+            probeWindowFocus()
+            maybePushHeadroom()
             main.postDelayed(this, HEARTBEAT_MS)
         }
     }
@@ -122,15 +124,31 @@ class AppSwitchService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        connected = true
         loadImePackages()
-        push(mainAppFromWindows())   // 启用后立刻推一次, 不必等下次切换
-        // 服务可能被系统解绑后重连: 先摘旧心跳链/挂起的尾沿补评再挂新的, 保证任意时刻只有一条
+        if (!receiverRegistered) {
+            registerReceiver(screenEvents, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }, Context.RECEIVER_NOT_EXPORTED)
+            receiverRegistered = true
+        }
+        startScreenWork()
+    }
+
+    private fun startScreenWork() {
+        stopScreenWork()
+        if (!connected || !isInteractive()) return
+        heartbeat.run()
+    }
+
+    private fun stopScreenWork() {
         main.removeCallbacks(heartbeat)
         main.removeCallbacks(trailingEval)
-        main.removeCallbacks(focusPoll)
         trailingQueued = false
-        main.postDelayed(heartbeat, HEARTBEAT_MS)
-        main.postDelayed(focusPoll, FOCUS_POLL_MS)
+        pendingEventPkg = null
+        lastEvalMs = 0L
+        focusGate.reset()
     }
 
     private var lastEvalMs = 0L
@@ -142,14 +160,17 @@ class AppSwitchService : AccessibilityService() {
     // 故节流期内只标记, 安静后统一补评一次, 保证最终状态一定被推送。
     private val trailingEval = Runnable {
         trailingQueued = false
-        lastEvalMs = android.os.SystemClock.uptimeMillis()
+        if (!connected || !isInteractive()) return@Runnable
+        lastEvalMs = SystemClock.uptimeMillis()
         val eventPkg = pendingEventPkg
         pendingEventPkg = null
-        (eventPkg ?: mainAppFromWindows())?.let { push(it) }
+        push(eventPkg ?: mainAppFromWindows())
+        probeWindowFocus()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
+        if (!connected || !isInteractive()) return
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             e.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         // typeWindowsChanged 触发频繁: 节流避免主线程频繁枚举窗口造成卡顿; 被节流的事件不丢, 尾沿补评
@@ -157,8 +178,11 @@ class AppSwitchService : AccessibilityService() {
         // TYPE_WINDOWS_CHANGED 会携带旧窗口/系统窗口包名，不能拿它覆盖已记录的切换事件。
         val eventPkg = if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
             e.packageName?.toString() else null
-        if (!shouldIgnore(eventPkg.orEmpty())) pendingEventPkg = eventPkg
-        val now = android.os.SystemClock.uptimeMillis()
+        if (!shouldIgnore(eventPkg.orEmpty())) {
+            if (eventPkg != (pendingEventPkg ?: lastPkg)) focusGate.observeChange()
+            pendingEventPkg = eventPkg
+        }
+        val now = SystemClock.uptimeMillis()
         if (now - lastEvalMs < 300) {
             if (!trailingQueued) {
                 trailingQueued = true
@@ -171,11 +195,13 @@ class AppSwitchService : AccessibilityService() {
         pendingEventPkg = null
         // 明确事件优先；没有事件包名时才用面积最大的窗口作为多窗口兜底。
         push(eventCandidate ?: mainAppFromWindows())
+        probeWindowFocus()
     }
 
-    private fun push(pkg: String?) {
+    private fun push(pkg: String?, fromProbe: Boolean = false) {
         val p = pkg.orEmpty()
         if (p == lastPkg || shouldIgnore(p)) return
+        if (!fromProbe) focusGate.observeChange()
         lastPkg = p
         foreground = p   // 进程内前台缓存照常更新(供 NotifyService 零 root 读)
         // 仅亮屏时写 topapp.txt: 息屏 daemon 不读前台, 写了只会无谓唤醒 daemon。
@@ -217,23 +243,34 @@ class AppSwitchService : AccessibilityService() {
         return best
     }
 
-    // 服务被系统解绑时允许重新绑定(无障碍服务异常后自动恢复)
-    override fun onUnbind(intent: android.content.Intent?): Boolean = true
+    private fun disconnect() {
+        connected = false
+        stopScreenWork()
+        lastPkg = ""
+        foreground = ""
+        if (receiverRegistered) {
+            unregisterReceiver(screenEvents)
+            receiverRegistered = false
+        }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        disconnect()
+        return true
+    }
 
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        super.onDestroy()
-        main.removeCallbacks(heartbeat)
-        main.removeCallbacks(trailingEval)
-        main.removeCallbacks(focusPoll)
+        disconnect()
         bg.shutdown()
         focusProbe.shutdownNow()
+        super.onDestroy()
     }
 
     companion object {
         private const val HEARTBEAT_MS = 2_000L
-        private const val FOCUS_POLL_MS = 1_000L
+        private val FOCUSED_PACKAGE = Regex("\\bu\\d+\\s+([A-Za-z][A-Za-z0-9._]+)/")
 
         /** 最近一次焦点包名(无障碍在进程内即时可得, 供通知服务零 root 读取); 服务未启用时为空。 */
         @Volatile var foreground: String = ""

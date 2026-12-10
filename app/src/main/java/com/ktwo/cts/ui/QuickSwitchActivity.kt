@@ -106,10 +106,9 @@ private fun QuickSwitchDialog(onDismiss: () -> Unit) {
                             current = m.key
                             scope.launch {
                                 val ok = withContext(Dispatchers.IO) {
-                                    val profiles = RootShell.readPerApp()
-                                    val wrote = RootShell.writePerApp(profiles, m.key)
+                                    val wrote = RootShell.setGlobalMode(m.key)
                                     val applied = RootShell.applyMode(m.key)
-                                    if (!applied && wrote) RootShell.writePerApp(profiles, prev)
+                                    if (!applied && wrote) RootShell.setGlobalMode(prev)
                                     applied
                                 }
                                 if (!ok) {

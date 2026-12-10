@@ -3,6 +3,11 @@ package com.ktwo.cts.root
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.view.Display
+import com.ktwo.cts.data.Mode
+import com.ktwo.cts.data.ModeDispatchGate
+import com.ktwo.cts.data.PerAppPolicyFile
+import com.ktwo.cts.data.PerAppPolicySave
+import com.ktwo.cts.data.PerAppStar
 import com.topjohnwu.superuser.Shell
 
 object RootShell {
@@ -77,6 +82,7 @@ object RootShell {
      * powercfg.sh / switch.sh 仍会调用（兼容旧入口），失败只记日志，不决定返回值。
      * 画像名（game_heavy 等）不是 mode.txt 的值，不写进 mode.txt，仍走脚本并返回脚本结果。
      */
+    @Synchronized
     fun applyMode(mode: String): Boolean {
         if (mode.isBlank()) return false
         // ⚠️ 安全(P0-1): mode 来源可能是可写的 perapp 文件。只接受 Mode 枚举 key，杜绝 shell 注入。
@@ -95,22 +101,42 @@ object RootShell {
         return if (fileResult != null) committed else scriptOk
     }
 
+    /** 后台仅能在已知手动档且确认守护未运行时写；检查和写入同手动路径串行。 */
+    @Synchronized
+    internal fun applyScheduledMode(mode: String): ModeDispatchGate.Outcome =
+        ModeDispatchGate.dispatch(mode, object : ModeDispatchGate.Io {
+            override fun owner() = scheduleOwner()
+            override fun readMode(): String? {
+                val file = shellQuote(MODE_FILE)
+                // 执行失败的局部 stdout 不能当作已知手动档；不用 UI 的容错/OPGCE 视图。
+                return sh("[ -f $file ] && cat $file")?.takeIf { it.isSuccess }?.out?.joinToString("\n")
+            }
+            override fun runScript(mode: String, allowFallback: () -> Boolean) =
+                runPowercfg(mode, allowFallback)
+            override fun writeMode(mode: String) = when (setMode(mode)) {
+                com.ktwo.cts.data.ModeFile.Result.Ok, is com.ktwo.cts.data.ModeFile.Result.ReadFailed -> true
+                else -> false
+            }
+        })
+
     /**
      * 继续调用 /data/powercfg.sh，失败再试模块 switch.sh。
      * mode.txt 五档的成败看 [setMode]；脚本失败只记日志。
      */
-    fun runPowercfgBestEffort(mode: String): Boolean {
+    @Synchronized
+    fun runPowercfgBestEffort(mode: String): Boolean = runPowercfg(mode) { true }
+
+    private fun runPowercfg(mode: String, allowFallback: () -> Boolean): Boolean {
         if (mode.isBlank() || com.ktwo.cts.data.Mode.entries.none { it.key == mode }) return false
         if (shOk("[ -s /data/powercfg.sh ] && sh /data/powercfg.sh $mode")) return true
         android.util.Log.w(TAG, "powercfg.sh failed or missing for $mode")
-        // libsu 持久 shell 里 exit 会终止会话,用变量记结果代替 exit
-        val ok = shOk(
-            "ok=1; for d in /data/adb/modules/Kin /data/adb/ksu/modules/Kin; do" +
-            "  [ -s \"\$d/switch.sh\" ] && sh \"\$d/switch.sh\" $mode && ok=0 && break;" +
-            " done; [ \"\$ok\" = 0 ]"
-        )
-        if (!ok) android.util.Log.w(TAG, "switch.sh failed or missing for $mode")
-        return ok
+        for (dir in KIN_MODULE_DIRS) {
+            if (!allowFallback()) return false
+            val script = shellQuote("$dir/switch.sh")
+            if (shOk("[ -s $script ] && sh $script $mode")) return true
+        }
+        android.util.Log.w(TAG, "switch.sh failed or missing for $mode")
+        return false
     }
 
     /**
@@ -133,6 +159,23 @@ object RootShell {
 
     fun moduleInstalled(): Boolean =
         shOk("[ -d /data/adb/modules/Kin ] || [ -d /data/adb/ksu/modules/Kin ]")
+
+    private val KIN_MODULE_DIRS = listOf("/data/adb/modules/Kin", "/data/adb/ksu/modules/Kin")
+
+    /** null = root/探测失败；空串 = 未安装或已禁用。只读安装目录，从不探测升级暂存目录。 */
+    internal fun readInstalledKinModuleProp(): String? {
+        if (!isRooted()) return null
+        val dirs = KIN_MODULE_DIRS.joinToString(" ", transform = ::shellQuote)
+        val result = sh(
+            "kin_prop_ok=1; for d in $dirs; do " +
+                "if [ -d \"\$d\" ]; then " +
+                "if [ ! -e \"\$d/disable\" ] && [ ! -e \"\$d/remove\" ]; then " +
+                "cat \"\$d/module.prop\" && kin_prop_ok=0; " +
+                "else kin_prop_ok=0; fi; break; " +
+                "else kin_prop_ok=0; fi; done; [ \"\$kin_prop_ok\" = 0 ]"
+        )?.takeIf { it.isSuccess } ?: return null
+        return result.out.joinToString("\n")
+    }
 
     // perapp_powermode.txt 格式: 每行 "包名 模式"; # 开头注释; * 开头全局默认行。
     // 运行数据文件统一收到 AI/ 子目录(见 AI_DIR),使根目录整洁。
@@ -164,7 +207,9 @@ object RootShell {
         for (f in files) {
             val old = "$CTS_DIR/$f"
             val new = "$AI_DIR/$f"
-            sb.append("if [ ! -s '$new' ] && [ -s '$old' ]; then cp -f '$old' '$new' && chmod 666 '$new'; fi; ")
+            // 用户可以清空新版应用规则表，不能把旧文件里的规则又迁回来。
+            val missing = if (f == "perapp_powermode.txt") "! -e" else "! -s"
+            sb.append("if [ $missing '$new' ] && [ -s '$old' ]; then cp -f '$old' '$new' && chmod 666 '$new'; fi; ")
         }
         for (d in dirs) {
             val old = "$CTS_DIR/$d"
@@ -217,60 +262,63 @@ object RootShell {
      * [after] 只在 mv 成功后执行(chmod / touch 等常量命令)。
      * 失败用 `false` 而不是 `exit`: libsu 持久 shell 里 exit 会杀掉整个会话。
      */
-    private fun writeTextAtomic(path: String, text: String, after: String = ""): Boolean {
+    private fun writeTextAtomic(
+        path: String, text: String, after: String = "", preserveMtimeFrom: String? = null,
+    ): Boolean {
         val b64 = android.util.Base64.encodeToString(
             text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
         )
         val tmp = "$path.kin.tmp"
         val parent = path.substringBeforeLast('/').ifEmpty { "/" }
         val done = if (after.isBlank()) ":" else after
+        // 仅改应用场景时不改变全局 * 与 mode.txt 的新旧排序。
+        val keepTime = preserveMtimeFrom?.let { "touch -r ${shellQuote(it)} ${shellQuote(tmp)} && " }.orEmpty()
         return shOk(
-            "mkdir -p ${shellQuote(parent)}; " +
-                "if echo '$b64' | base64 -d > ${shellQuote(tmp)} && mv -f ${shellQuote(tmp)} ${shellQuote(path)}; then $done; " +
+            "if mkdir -p ${shellQuote(parent)} && " +
+                "echo '$b64' | base64 -d > ${shellQuote(tmp)} && $keepTime" +
+                "mv -f ${shellQuote(tmp)} ${shellQuote(path)}; then $done; " +
                 "else rm -f ${shellQuote(tmp)}; false; fi"
         )
     }
 
-    /** 读 perapp 原文(带旧根路径回落)。三个调用方共用, 避免重复起 shell。 */
-    private fun readPerAppLines(): List<String> {
-        // 旧模块把画像写在根目录。只读 AI 路径时, 未迁移的环境会读出空表, 而 writePerApp
-        // 会拿空表重写 AI 文件 —— 等于把用户 150+ 条画像一次性抹掉(守护只看 AI 路径)。
-        val raw = shOut("cat $PERAPP 2>/dev/null")
-        return if (raw.any { it.isNotBlank() }) raw else shOut("cat $CTS_DIR/perapp_powermode.txt 2>/dev/null")
+    private data class PerAppDocument(val source: String?, val lines: List<String>) {
+        val target: String get() = if (source?.startsWith("/storage/emulated/0/") == true)
+            "/storage/emulated/0/Android/Kin/AI/perapp_powermode.txt" else PERAPP
+        fun text(lines: List<String>) = lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n")
     }
 
-    private fun fpsFromPerAppLines(lines: List<String>): Map<String, Int> {
-        val out = HashMap<String, Int>()
-        for (line in lines) {
-            val t = line.trim()
-            if (t.isEmpty() || t.startsWith("#") || t.startsWith("*")) continue
-            val sp = t.split(Regex("\\s+"))
-            if (sp.size < 3) continue
-            sp[2].toIntOrNull()?.let { if (it in 20..240) out[sp[0]] = it }
+    private val perAppLock = Any()
+    private val perAppPaths = listOf(
+        PERAPP, "/storage/emulated/0/Android/Kin/AI/perapp_powermode.txt",
+        "$CTS_DIR/perapp_powermode.txt", "/storage/emulated/0/Android/Kin/perapp_powermode.txt",
+    )
+    private val readPerAppCommand = buildString {
+        for ((index, path) in perAppPaths.withIndex()) {
+            val file = shellQuote(path)
+            append(if (index == 0) "if " else "elif ")
+            append("[ -e $file ] || [ -L $file ]; then printf '%s\\n' $index; [ -f $file ] && cat $file; ")
         }
-        return out
+        append("else printf '%s\\n' missing; fi")
     }
 
-    fun readPerApp(): LinkedHashMap<String, String> {
-        val map = LinkedHashMap<String, String>()
-        val raw = readPerAppLines()
-        for (line in raw) {
-            val t = line.trim()
-            if (t.isEmpty() || t.startsWith("#") || t.startsWith("*")) continue
-            val sp = t.split(Regex("\\s+"))
-            // 值统一小写: 守护的 findModelByName 与 App 的 Mode.fromKey 都是大小写敏感精确匹配,
-            // 用户手写 "Video"/"Balance" 会导致画像/全局档显示成"跟随全局"。
-            if (sp.size >= 2) map[sp[0]] = sp[1].lowercase()
-        }
-        return map
+    /** 空表是有效配置；读取失败绝不能当成空表重写。仅当新路径不存在才回读旧位置。 */
+    private fun readPerAppDocument(): PerAppDocument? {
+        val lines = sh(readPerAppCommand)?.takeIf { it.isSuccess }?.out ?: return null
+        val header = lines.firstOrNull() ?: return null
+        if (header == "missing") return PerAppDocument(null, emptyList())
+        val path = header.toIntOrNull()?.let(perAppPaths::getOrNull) ?: return null
+        return PerAppDocument(path, lines.drop(1))
     }
 
-    /** 读取全局默认模式(* 行),无则返回 "balance"。与 readPerApp 同源(含旧根回落)。 */
-    fun readGlobalMode(): String {
-        val line = readPerAppLines().firstOrNull { it.trim().startsWith("*") }?.trim().orEmpty()
-        val sp = line.split(Regex("\\s+"))
-        return if (sp.size >= 2) sp[1].lowercase() else "balance"
+    internal fun readPerAppProfiles(): Map<String, String>? = synchronized(perAppLock) {
+        readPerAppDocument()?.let { PerAppPolicyFile.profiles(it.lines) }
     }
+
+    fun readPerApp(): Map<String, String> = readPerAppProfiles().orEmpty()
+
+    /** 读取全局默认模式；缺失时仍沿用 balance。 */
+    fun readGlobalMode(): String = readPerAppDocument()?.let { PerAppPolicyFile.globalMode(it.lines) }
+        ?: PerAppStar.DEFAULT
 
     /**
      * 探测「智能档是否开启」, 区分"读到了"与"没读到":
@@ -307,28 +355,20 @@ object RootShell {
         return shOk("mkdir -p $AI_DIR; echo '$s' > $AI_DIR/thermal_headroom.txt")
     }
 
-    /** 写回整个画像表 + 全局默认;base64 落地避免特殊字符破坏 shell。 */
-    fun writePerApp(profiles: Map<String, String>, globalMode: String): Boolean {
-        val sb = StringBuilder()
-        sb.append("# 应用画像: 包名 模式 (由 OnePlus V Pro App 管理)\n")
-        sb.append("# 模式: powersave/balance/performance/fast/game_heavy/game_lite/video/social/reading/music\n")
-        sb.append("* ").append(globalMode).append("\n\n")
-        // 第三列是 per-app 的 FAS 目标帧率(守护会读)。整体重写时若丢掉它, 用户的每游戏帧率设置
-        // 会在任何一次切档/改画像后无声消失。
-        val fps = fpsFromPerAppLines(readPerAppLines())
-        for ((pkg, mode) in profiles) {
-            if (pkg.isBlank() || mode.isBlank() || mode == "follow") continue
-            sb.append(pkg).append(" ").append(mode)
-            fps[pkg]?.let { if (it in 20..240) sb.append(" ").append(it) }
-            sb.append("\n")
+    /** 单选与多选共用：在最新文件上合并，一次原子替换，保留未选规则和全局档。 */
+    internal fun setPerAppPolicies(packages: Set<String>, mode: Mode): PerAppPolicySave = synchronized(perAppLock) {
+        if (!isRooted()) return@synchronized PerAppPolicySave.ReadFailed
+        val document = readPerAppDocument() ?: return@synchronized PerAppPolicySave.ReadFailed
+        when (val edit = PerAppPolicyFile.apply(document.lines, packages, mode)) {
+            PerAppPolicyFile.Edit.InvalidSelection -> PerAppPolicySave.InvalidSelection
+            PerAppPolicyFile.Edit.LimitReached -> PerAppPolicySave.LimitReached
+            is PerAppPolicyFile.Edit.Ready -> {
+                if (edit.lines != document.lines &&
+                    !writeTextAtomic(document.target, document.text(edit.lines), preserveMtimeFrom = document.source)
+                ) PerAppPolicySave.WriteFailed
+                else PerAppPolicySave.Saved(PerAppPolicyFile.profiles(edit.lines))
+            }
         }
-        return writeTextAtomic(PERAPP, sb.toString())
-    }
-
-    fun setPerApp(pkg: String, mode: String, globalMode: String): Boolean {
-        val cur = readPerApp()
-        if (mode == "follow") cur.remove(pkg) else cur[pkg] = mode
-        return writePerApp(cur, globalMode)
     }
 
     /**
@@ -352,7 +392,11 @@ object RootShell {
      * 只改全局默认模式(perapp 的 * 行),保留所有已配置的应用画像。
      * 用于"智能档"总开关: 切到 auto / 切回 balance 时持久化全局默认,跨重启保持。
      */
-    fun setGlobalMode(globalMode: String): Boolean = writePerApp(readPerApp(), globalMode)
+    fun setGlobalMode(globalMode: String): Boolean = synchronized(perAppLock) {
+        val document = readPerAppDocument() ?: return@synchronized false
+        val edited = PerAppPolicyFile.withGlobalMode(document.lines, globalMode)
+        edited == document.lines || writeTextAtomic(document.target, document.text(edited))
+    }
 
     private const val MODULE_CONFIG_DIR = "/data/adb/modules/Kin/config"
 
@@ -447,6 +491,21 @@ object RootShell {
             }
         }
         return shOut("cat $SETTINGS 2>/dev/null").joinToString("\n")
+    }
+
+    /** 编辑专用。返回 null 仅表示确认不存在；读取错误抛出，禁止当成空配置重写。 */
+    internal fun readSettingsForEdit(): String? {
+        check(isRooted()) { "Root unavailable" }
+        val file = shellQuote(SETTINGS)
+        val dir = shellQuote(CTS_DIR)
+        val result = sh("if [ -e $file ] || [ -L $file ]; then echo present; " +
+            "[ -f $file ] && cat $file; elif [ -d $dir ] && [ -x $dir ] && [ -r $dir ]; then echo missing; " +
+            "else false; fi")?.takeIf { it.isSuccess } ?: error("Cannot read settings")
+        return when (result.out.firstOrNull()) {
+            "present" -> result.out.drop(1).joinToString("\n")
+            "missing" -> null
+            else -> error("Cannot read settings")
+        }
     }
 
     /** 写回 settings.json(base64 落地 + touch 目录补 inotify, 同 writeConfigRaw)。 */
@@ -557,6 +616,14 @@ object RootShell {
             json,
             "chmod 0600 ${shellQuote(DAEMON_AUTH)}; touch ${shellQuote(CTS_DIR)}",
         )
+    }
+
+    /** 不用 pidof 的空输出判定离线：它也可能是命令、权限或根会话失败。 */
+    internal fun scheduleOwner(): ModeDispatchGate.Owner {
+        if (!isRooted()) return ModeDispatchGate.Owner.Unknown
+        val result = sh("[ \"\$(id -u)\" = 0 ] && /system/bin/ps -A -o PID,CMD")
+            ?.takeIf { it.isSuccess } ?: return ModeDispatchGate.Owner.Unknown
+        return ModeDispatchGate.readOwner(result.out)
     }
 
     /** 守护是否在运行：直接查进程(daemon 已不再写 daemon.alive 心跳)。 */

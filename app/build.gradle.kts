@@ -25,12 +25,16 @@ val hasReleaseKeystore: Boolean = !releaseKeystore.isNullOrBlank() && file(relea
 // 通过 -P 参数或 ~/.gradle/gradle.properties 注入, 源码里只有占位符:
 //   ctsLicenseBase  授权/支付服务器      (默认 https://ktwo.top:8443)
 //   ctsApiKey       客户端 API 密钥      (默认 APPVERIFY_REPLACE_ME)
+//   ctsAiEndpoint   免登录云建议 HTTPS 接口(不配置时关闭)
 //   ctsUpdateBase   更新服务器           (默认 https://ktwo.top:8443)
 //   ctsModuleUrl    内核模块下载地址     (默认指向 GitHub Releases)
 fun cfg(name: String, default: String): String =
     (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() } ?: default
 val ctsLicenseBase: String = cfg("ctsLicenseBase", "https://ktwo.top:8443")
 val ctsApiKey: String = cfg("ctsApiKey", "APPVERIFY_REPLACE_ME")
+// BuildConfig takes a Java string literal; never include control characters or escapes.
+val ctsAiEndpoint: String = cfg("ctsAiEndpoint", "").trim()
+require(ctsAiEndpoint.all { it.code in 0x21..0x7e && it.code != 0x22 && it.code != 0x5c }) { "Invalid ctsAiEndpoint characters" }
 val ctsUpdateBase: String = cfg("ctsUpdateBase", "https://ktwo.top:8443")
 // 更新清单验签公钥(SPKI DER hex, build_pack.py 用对应私钥 kin-v2.key 签名)。
 val ctsUpdatePubKey: String = cfg(
@@ -51,7 +55,7 @@ android {
         // iOS26 液态玻璃依赖 AGSL RuntimeShader(Android 13+), 不再适配低版本
         minSdk = 33
         targetSdk = 35
-        versionCode = 20206
+        versionCode = 20214
         // Keep the public version fixed until the user requests a version change.
         versionName = "2.2.6"
         vectorDrawables { useSupportLibrary = true }
@@ -76,6 +80,7 @@ android {
         // 私有部署地址/密钥: 由构建参数注入, 源码中只有占位符。
         buildConfigField("String", "LICENSE_BASE_URL", "\"$ctsLicenseBase\"")
         buildConfigField("String", "LICENSE_API_KEY", "\"$ctsApiKey\"")
+        buildConfigField("String", "KIN_AI_ENDPOINT", "\"$ctsAiEndpoint\"")
         buildConfigField("String", "UPDATE_BASE_URL", "\"$ctsUpdateBase\"")
         buildConfigField("String", "MODULE_DOWNLOAD_URL", "\"$ctsModuleUrl\"")
         // 授权服务器是 HTTP 明文时才放行 cleartext; HTTPS/占位符时为 false(Android 默认安全姿态)。

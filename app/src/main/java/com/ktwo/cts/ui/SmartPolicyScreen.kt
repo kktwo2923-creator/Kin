@@ -48,6 +48,7 @@ fun SmartPolicyScreen(
     openSurvey: Boolean = false,
     proUnlocked: Boolean = true,
     onNeedPro: () -> Unit = {},
+    onOpenAiSurvey: (() -> Unit)? = null,
     vm: SmartPolicyVm = viewModel(),
 ) {
     val ctx = LocalContext.current
@@ -81,7 +82,7 @@ fun SmartPolicyScreen(
     LaunchedEffect(Unit) {
         if (openSurvey && !surveyAutoOpened) {
             surveyAutoOpened = true
-            showSurvey = true
+            if (onOpenAiSurvey != null) onOpenAiSurvey() else showSurvey = true
         }
     }
 
@@ -188,7 +189,7 @@ fun SmartPolicyScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        FilledTonalButton(onClick = { showSurvey = true }) { Text("重新回答") }
+                        FilledTonalButton(onClick = { if (onOpenAiSurvey != null) onOpenAiSurvey() else showSurvey = true }) { Text("重新回答") }
                     }
                 } else {
                     Text(
@@ -198,7 +199,7 @@ fun SmartPolicyScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
-                        onClick = { showSurvey = true },
+                        onClick = { if (onOpenAiSurvey != null) onOpenAiSurvey() else showSurvey = true },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("开始回答") }
                 }
@@ -786,13 +787,14 @@ private fun CatPolicyRow(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun SurveySheet(
+internal fun SurveySheet(
     live: SmartLiveStatus,
     autoCfg: AutoModeCfg,
     editing: Map<String, FsmStateOverride>,
     hwMaxL: Long,
     hwMaxB: Long,
     applying: Boolean,
+    supportsLearningProgress: Boolean = false,
     onDismiss: () -> Unit,
     onDone: (SurveyAnswers) -> Unit,
 ) {
@@ -818,6 +820,7 @@ private fun SurveySheet(
     var heat by rememberSaveable { mutableStateOf("keep") }
     // 充电时也省电: 与"智能调度"页共用 charge_lean 键。
     var chargeSaver by rememberSaveable { mutableStateOf(autoCfg.chargeLean == "saver") }
+    var learnChoice by rememberSaveable { mutableStateOf<Int?>(null) }
 
     // 某状态当前生效的 CPU 上限描述(覆盖优先, 否则智能曲线换算)。
     // alpha 兜底 500 与 VM 构造 SurveyContext 的口径一致: 展示基线 = 应用基线。
@@ -838,6 +841,8 @@ private fun SurveySheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -898,6 +903,12 @@ private fun SurveySheet(
                         },
                         SmartSurvey.POWER_PREF_OPTIONS, powerPref,
                     ) { powerPref = it }
+                    if (supportsLearningProgress) {
+                        Spacer(Modifier.height(8.dp))
+                        LearnProgressControl(learnChoice ?: autoCfg.learnProgress, live.learningWeight) {
+                            learnChoice = it
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -948,6 +959,7 @@ private fun SurveySheet(
                                 heavyLag = heavyLag,
                                 heat = heat,
                                 chargeSaver = chargeSaver,
+                                learnProgress = learnChoice,
                                 ts = System.currentTimeMillis(),
                             )
                         )

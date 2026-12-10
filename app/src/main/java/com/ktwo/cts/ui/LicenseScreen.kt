@@ -8,236 +8,123 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.ktwo.cts.license.Integrity
+import com.ktwo.cts.license.KinActivity
 import com.ktwo.cts.license.License
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 授权门:先做重签名/重打包检测,再判授权状态(伪造/吊销→红色锁定页;未激活→激活页)。 */
+private enum class GateState { CHECKING, REPACKED, ALLOWED, NEEDS_ACTIVATION, LOCKED }
+
+/** 非公益构建的授权门：完整性校验优先，明确吊销仍锁定。 */
 @Composable
 fun LicenseGate(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
-    var repacked by remember { mutableStateOf(false) }
-    var state by remember { mutableStateOf<License.State?>(null) }
-    LaunchedEffect(Unit) {
-        // 1) 重签名/重打包检测(未配置签名指纹时 fail-open,不影响 debug/未配置构建)
-        repacked = withContext(Dispatchers.IO) { !Integrity.verify(ctx) }
-        // 2) 本地授权状态(读 license.json,瞬时,无网络)→ 立刻放行/引导/锁,绝不在此等联网
-        val local = withContext(Dispatchers.IO) {
-            runCatching {
-                when (License.state()) {
-                    License.State.NOT_ACTIVATED -> License.State.NOT_ACTIVATED
-                    License.State.TAMPERED -> {
-                        // 伪造授权:上报后台(供作者人工查看/拉黑),best-effort
-                        License.reportTamper("license.json 令牌伪造或格式非法(疑似离线绕过)")
-                        License.State.TAMPERED
-                    }
-                    License.State.VALID -> License.State.VALID
+    var state by remember { mutableStateOf(GateState.CHECKING) }
+    var recheck by remember { mutableIntStateOf(0) }
+    LaunchedEffect(ctx, recheck) {
+        val initialState = withContext(Dispatchers.IO) {
+            if (!Integrity.verify(ctx)) return@withContext GateState.REPACKED
+            when (runCatching { License.state() }.getOrDefault(License.State.NOT_ACTIVATED)) {
+                License.State.TAMPERED -> {
+                    if (recheck == 0) License.reportTamper("本机授权未通过校验")
+                    GateState.LOCKED
                 }
-            }.getOrDefault(License.State.NOT_ACTIVATED)
-        }
-        state = local
-        // 3) 联网再校验放后台:仅当服务器"明确吊销"才事后锁红屏;离线/服务器不可达 → 静默放行,
-        //    绝不阻塞授权门(修复:网络不通/连不上服务器时 App 一直卡在加载圈)。
-        if (local == License.State.VALID) {
-            launch {
-                val revoked = withContext(Dispatchers.IO) {
-                    runCatching { License.isOnline(ctx) && License.revalidate() == License.Reval.REVOKED }
-                        .getOrDefault(false)
+                License.State.VALID -> GateState.ALLOWED
+                License.State.NOT_ACTIVATED -> if (KinActivity.hasActivation(ctx)) {
+                    GateState.ALLOWED
+                } else {
+                    GateState.NEEDS_ACTIVATION
                 }
-                if (revoked) state = License.State.TAMPERED
             }
         }
-    }
-    when {
-        repacked -> RepackScreen()
-        state == License.State.VALID -> content()
-        state == License.State.NOT_ACTIVATED -> LicenseScreen(onActivated = { state = License.State.VALID })
-        state == License.State.TAMPERED -> TamperScreen(onActivated = { state = License.State.VALID })
-        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-    }
-}
-
-/** 红色破解锁定页:检测到伪造授权,功能锁死,必须输入正版卡密恢复。 */
-@Composable
-private fun TamperScreen(onActivated: () -> Unit) {
-    var key by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var msg by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    val red = androidx.compose.ui.graphics.Color(0xFFB3261E)
-
-    Scaffold(containerColor = androidx.compose.ui.graphics.Color(0xFF2A0E0C)) { pad ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .padding(horizontal = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(Modifier.height(56.dp))
-            Text("⚠ 授权未通过验证", style = MaterialTheme.typography.headlineSmall, color = red)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "本机授权无效(伪造/破解,或卡密已被吊销/封禁),所有功能已锁定。\n" +
-                    "请输入有效的正版卡密以恢复使用;否则本软件将无法运行。",
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = androidx.compose.ui.graphics.Color(0xFFF2B8B5)
-            )
-            Spacer(Modifier.height(28.dp))
-            OutlinedTextField(
-                value = key,
-                onValueChange = { key = it.trim() },
-                label = { Text("正版卡密") },
-                placeholder = { Text("VPRO-XXXX-XXXX-XXXX-XXXX") },
-                singleLine = true,
-                enabled = !busy,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = red,
-                    focusedLabelColor = red,
-                    cursorColor = red
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = {
-                    msg = ""; busy = true
-                    scope.launch {
-                        val r = withContext(Dispatchers.IO) { License.activate(key) }
-                        busy = false
-                        if (r.ok) onActivated() else msg = r.message
+        state = initialState
+        if (initialState == GateState.ALLOWED) {
+            // 仅旧授权需要既有的联网复验；离线不锁，明确吊销才锁。
+            val revoked = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (License.state()) {
+                        License.State.TAMPERED -> true
+                        License.State.VALID -> License.isOnline(ctx) && License.revalidate() == License.Reval.REVOKED
+                        License.State.NOT_ACTIVATED -> false
                     }
-                },
-                enabled = !busy && key.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = red),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text("验证并恢复")
+                }.getOrDefault(false)
             }
-            if (msg.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text(msg, color = red, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-            }
-            Spacer(Modifier.height(24.dp))
-            Text(
-                "购买正版:${License.BASE_URL}/buy.html",
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-                color = androidx.compose.ui.graphics.Color(0xFFF2B8B5)
-            )
-            Spacer(Modifier.height(24.dp))
+            if (revoked) state = GateState.LOCKED
         }
     }
-}
-
-/** 检测到重签名/重打包时显示,拒绝进入主界面(必须从官方渠道重新安装)。 */
-@Composable
-private fun RepackScreen() {
-    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "⚠️ 安装包校验未通过",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.error
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "本应用签名与官方发布不一致,可能被重新打包或篡改。\n请从官方渠道重新下载安装正版。",
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun LicenseScreen(onActivated: () -> Unit) {
-    var key by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var msg by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-
-    Scaffold { pad ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .padding(horizontal = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
+    when (state) {
+        GateState.REPACKED -> LicenseGateScreen(
+            title = "安装包校验未通过",
+            description = "应用签名与官方发布不一致。请从官方渠道重新安装。",
+            locked = true,
+        )
+        GateState.ALLOWED -> content()
+        GateState.NEEDS_ACTIVATION -> LicenseGateScreen(
+            title = "激活本安装",
+            description = "联网后，服务器会为本安装签发激活凭证。此操作不需要 Root，也不发送硬件信息。",
         ) {
-            Spacer(Modifier.height(48.dp))
-            Text("OnePlus V Pro", style = MaterialTheme.typography.headlineSmall)
-            Text(
-                "授权激活",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "输入卡密激活本机。卡密首次激活后绑定本设备,不可换机使用。",
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(24.dp))
-            OutlinedTextField(
-                value = key,
-                onValueChange = { key = it.trim() },
-                label = { Text("卡密") },
-                placeholder = { Text("VPRO-XXXX-XXXX-XXXX-XXXX") },
-                singleLine = true,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(
+            KinActivationAction(onActivated = {
+                state = GateState.CHECKING
+                recheck++
+            })
+        }
+        GateState.LOCKED -> LicenseGateScreen(
+            title = "授权未通过验证",
+            description = "本机原有授权无效或已被撤销，应用仍处于锁定状态。请联系官方支持，恢复授权后再检查。",
+            locked = true,
+        ) {
+            // 新活动凭证不替代明确吊销的旧授权。
+            OutlinedButton(
                 onClick = {
-                    msg = ""; busy = true
-                    scope.launch {
-                        val r = withContext(Dispatchers.IO) { License.activate(key) }
-                        busy = false
-                        if (r.ok) onActivated() else msg = r.message
-                    }
+                    state = GateState.CHECKING
+                    recheck++
                 },
-                enabled = !busy && key.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text("激活")
-            }
-            if (msg.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    msg,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("重新检查") }
+        }
+        GateState.CHECKING -> Box(
+            Modifier.fillMaxSize().safeDrawingPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(Modifier.semantics { contentDescription = "正在检查授权状态" })
+        }
+    }
+}
 
-            Spacer(Modifier.height(28.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
-            Text("还没有卡密?", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(6.dp))
+@Composable
+private fun LicenseGateScreen(
+    title: String,
+    description: String,
+    locked: Boolean = false,
+    actions: @Composable ColumnScope.() -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
+    Scaffold(
+        containerColor = if (locked) colors.errorContainer else colors.surface,
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             Text(
-                "购买页:${License.BASE_URL}/buy.html\n扫码付款 → 在购买页填订单号 → 取得卡密。",
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                title,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                color = if (locked) colors.onErrorContainer else colors.onSurface,
             )
-            Spacer(Modifier.height(24.dp))
+            Text(
+                description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (locked) colors.onErrorContainer else colors.onSurfaceVariant,
+            )
+            actions()
         }
     }
 }

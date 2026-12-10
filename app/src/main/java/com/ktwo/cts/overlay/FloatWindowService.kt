@@ -44,8 +44,7 @@ class FloatWindowService : Service() {
     @Volatile private var activeTypes: Set<OverlayType> = emptySet()
     @Volatile private var textSp = 12f
     private var cellCount = 1
-    // 本服务专属的 SurfaceFlinger 翻页差分状态。MetricReader 的 defaultFlipState 由
-    // MonitorOverlayService 的另一条 ~1s 循环共用, 两循环相位接近会算成 dt<0.2 → 帧率 -1(窗里闪 "--")。
+    // SurfaceFlinger 翻页差分按采样循环独立保存, 避免采样间隔过短时帧率闪成 "--"。
     private val fpsFlipState = MetricReader.FpsFlipState()
     // Prefs(簇数等)载入完成门闩: 未就绪时 show 请求排队等待
     private val prefsReady = CompletableDeferred<Unit>()
@@ -63,7 +62,7 @@ class FloatWindowService : Service() {
         scope.launch {
             runCatching {
                 cellCount = Prefs.cellCount(this@FloatWindowService)
-                textSp = Prefs.monTextSize(this@FloatWindowService).toFloat().coerceIn(9f, 22f)
+                textSp = Prefs.overlayTextSize(this@FloatWindowService).toFloat().coerceIn(9f, 22f)
             }
             prefsReady.complete(Unit)
             sampleLoop()

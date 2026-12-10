@@ -37,8 +37,11 @@ internal data class AutoStatus(
     val oiface: Int? = null,
     val bucket: Int = -1,
     val daypart: Int = -1,
-    val alpha: Int = -1,
+    val alpha: Int? = null,
     val conf: Int = -1,
+    val learningWeight: Int = -1,
+    val learningOverride: Int = -1,
+    val batteryBias: Long? = null,
     val temp: Int = -1,
     val batt: Int = -1,
     val gpu: Int = -1,
@@ -82,7 +85,9 @@ internal data class AutoStatus(
                 policyReason = opt("policy_reason"),
                 oiface = oifaceRaw?.toIntOrNull(),
                 bucket = gi("bucket"), daypart = gi("daypart"),
-                alpha = gi("alpha"), conf = gi("conf"), temp = gi("temp"), batt = gi("batt"),
+                alpha = m["alpha"]?.toIntOrNull(), conf = gi("conf_model", gi("conf")),
+                learningWeight = gi("learning_weight"), learningOverride = gi("learn_progress"),
+                batteryBias = m["battery_bias"]?.toLongOrNull(), temp = gi("temp"), batt = gi("batt"),
                 gpu = gi("gpu"), load1 = gf("load1"), cpuBusy = gi("cpu_busy"), curMa = gi("cur_ma"),
                 nightSleep = gi("night_sleep"), nightWake = gi("night_wake"), nightSamples = gi("night_samples", 0),
                 cpuMaxLittle = gi("cpu_max_little", 0), cpuMaxBig = gi("cpu_max_big", 0),
@@ -301,9 +306,11 @@ fun AutoMonitorScreen() {
                     val weekend = st.bucket >= 0 && (st.bucket % 2 == 1)
                     MonRow("学习时段", "${periodName(st.daypart)} · ${if (weekend) "周末" else "工作日"}")
                 }
-                // 负数(含 -1)显示「—」。学习条只在值 ≥ 0 时画出进度。
-                MonBar("省电倾向", st.alpha, 1000, "越高越省电")
-                MonBar("学习程度", st.conf, 1000, "学得越久越准 · 当前时段")
+                MonRow("有效省电倾向", st.alpha?.toString() ?: "—")
+                st.batteryBias?.let { MonRow("手动省电偏移", it.toString()) }
+                if (st.learningWeight >= 0) MonBar("学习进度", st.learningWeight, 1000,
+                    if (st.learningOverride < 0) "自动跟随学习模型" else "手动学习影响权重")
+                MonBar("模型置信度", st.conf, 1000, "由观察数据计算，不随手动进度伪造")
                 MonRow("睡眠时段", when {
                     st.nightSleep >= 0 && st.nightWake >= 0 && st.nightSamples >= 3 ->
                         "${hhmm(st.nightSleep)}–${hhmm(st.nightWake)} · 已自学"

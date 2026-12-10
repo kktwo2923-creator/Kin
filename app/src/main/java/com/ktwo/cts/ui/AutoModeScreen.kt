@@ -36,6 +36,11 @@ fun AutoModeScreen(
     val loading by vm.loading.collectAsStateWithLifecycle()
     val smartEnabled by vm.smartEnabled.collectAsStateWithLifecycle()
     val dirty by vm.dirty.collectAsStateWithLifecycle()
+    val tuningSupported by produceState(false, loading) {
+        if (!loading) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.ktwo.cts.data.SmartTuningValues.supported(com.ktwo.cts.root.RootShell.readInstalledKinModuleProp())
+        }
+    }
 
     var showAdvanced by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -175,15 +180,23 @@ fun AutoModeScreen(
                     cfg.chargeLean == "saver",
                 ) { vm.update { c -> c.copy(chargeLean = if (it) "saver" else "") } }
                 HorizontalDivider()
-                AmSlider(
-                    "学习强度", "越大越快适应你的习惯;太大易受偶发情况影响",
-                    cfg.learnRate, 10, 1000, unit = "", step = 5,
-                ) { vm.update { c -> c.copy(learnRate = it) } }
-                HorizontalDivider()
-                AmSlider(
-                    "智能省电偏向", "把智能模式整体往省电推(0=关,越大越省电、略掉跟手);仅影响智能档",
-                    cfg.batteryBias, 0, 300, unit = "", step = 10,
-                ) { vm.update { c -> c.copy(batteryBias = it) } }
+                if (tuningSupported) {
+                    AmSlider(
+                        "学习速度", "越大适应越快；调到 0 暂停新的学习，不清除已有数据",
+                        cfg.learnRate, 0, 1000, unit = "", step = 5,
+                    ) { vm.update { c -> c.copy(learnRate = it) } }
+                    HorizontalDivider()
+                    LearnProgressControl(cfg.learnProgress, null) { vm.update { c -> c.copy(learnProgress = it) } }
+                    HorizontalDivider()
+                    BatteryBiasControl(cfg.batteryBias) { vm.update { c -> c.copy(batteryBias = it) } }
+                } else {
+                    Text("学习进度和无上限偏移需要配套新版模块。当前模块按旧规则运行。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AmSlider("学习速度", "学习越快，对偶发变化也更敏感", cfg.learnRate.coerceAtLeast(10), 10, 1000,
+                        unit = "", step = 5) { vm.update { c -> c.copy(learnRate = it) } }
+                    AmSlider("省电倾向偏移（旧模块）", "当前模块仅支持 0–300。", cfg.batteryBias.coerceIn(0L,300L).toInt(), 0, 300,
+                        unit = "", step = 10) { vm.update { c -> c.copy(batteryBias = it.toLong()) } }
+                }
             }
 
             // ── 自动省电 / 夜间安静 ──

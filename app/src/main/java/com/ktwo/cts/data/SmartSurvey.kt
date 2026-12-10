@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
  * 题目 -> 参数映射(仅在纠正时生效):
  *  q1 睡眠时间   -> nightOk=true 不动学习/配置;纠正 -> night_start/end + night_quiet_enable=true,
  *                   并经 auto_control.txt 下发 night_seed 纠正 daemon 的夜间学习数据。
- *  q2 省电偏好   -> keep 不动;saver -> 先关 cool_lean, 否则 battery_bias +100(封顶 300);
+ *  q2 省电偏好   -> keep 不动;saver -> 先关 cool_lean, 否则 battery_bias +100（无 300 上限）;
  *                   perf -> 有 bias 先 -100, 否则 cool_lean="performance"(两者互为逆操作)。
  *  q3 日常卡不卡 -> light_idle / moderate 在当前生效上限上按「余量比例」加减
  *                   (明显卡顿 40%、偶尔卡 20%、想省电 30%), 不再用固定百分点。
@@ -36,6 +36,7 @@ data class SurveyAnswers(
     val heavyLag: String = "keep",     // lag / keep / no_game
     val heat: String = "keep",         // keep / cooler / hotter
     val chargeSaver: Boolean = false,  // true = 充电时也按省电策略(daemon charge_lean=saver)
+    val learnProgress: Int? = null,    // null 保持现状，-1 自动，0..1000 手动
     val ts: Long = 0L,                 // 回答时间(ms)
 ) {
     fun toJson(): String = JSONObject().apply {
@@ -48,6 +49,7 @@ data class SurveyAnswers(
         put("heavy_lag", heavyLag)
         put("heat", heat)
         put("charge_saver", chargeSaver)
+        learnProgress?.let { put("learn_progress", it) }
         put("ts", ts)
     }.toString()
 
@@ -67,6 +69,8 @@ data class SurveyAnswers(
                     heavyLag = o.optString("heavy_lag", "keep"),
                     heat = o.optString("heat", "keep"),
                     chargeSaver = o.optBoolean("charge_saver", false),
+                    learnProgress = SmartTuningValues.integer(o.opt("learn_progress"))
+                        ?.takeIf { it in -1L..1000L }?.toInt(),
                     ts = o.optLong("ts", 0L),
                 )
             }.getOrNull()
@@ -392,18 +396,18 @@ object SmartSurvey {
                     auto = auto.copy(coolLeanPerf = false)
                     autoChange("低温性能", "开", "关", "关", "alpha")
                 } else {
-                    val nb = (auto.batteryBias + 100).coerceAtMost(300)
+                    val nb = SmartTuningValues(batteryBias = auto.batteryBias).withBiasDelta(100)
                     if (nb != auto.batteryBias) {
                         autoChange("省电偏移", "${auto.batteryBias}", "$nb", "+${nb - auto.batteryBias}", "alpha")
                         auto = auto.copy(batteryBias = nb)
                     } else {
-                        warnings += "省电偏移已到 300 上限, 无法继续加。"
+                        warnings += "已达到设备可存储的整数范围。"
                     }
                 }
             }
             "perf" -> {
                 if (auto.batteryBias > 0) {
-                    val nb = (auto.batteryBias - 100).coerceAtLeast(0)
+                    val nb = SmartTuningValues(batteryBias = auto.batteryBias).withBiasDelta(-100)
                     autoChange("省电偏移", "${auto.batteryBias}", "$nb", "${nb - auto.batteryBias}", "alpha")
                     auto = auto.copy(batteryBias = nb)
                 } else if (!auto.coolLeanPerf) {
@@ -413,6 +417,12 @@ object SmartSurvey {
                     warnings += "已经是性能优先(低温性能已开)。"
                 }
             }
+        }
+
+        answers.learnProgress?.takeIf { it in -1..1000 && it != auto.learnProgress }?.let { next ->
+            fun weight(n: Int) = if (n < 0) "自动" else "$n / 1000"
+            autoChange("学习进度", weight(auto.learnProgress), weight(next), "", "learning")
+            auto = auto.copy(learnProgress = next)
         }
 
         // ── q5 发烫 ──
@@ -470,8 +480,36 @@ object SmartSurvey {
             auto = auto.copy(nightQuietEnable = true, nightStart = newS, nightEnd = newE)
         }
 
-        val json = SmartPolicyCfg(states = states).mergeInto(auto.mergeInto(raw))
-        return SurveyPlan(json, changes, warnings)
+        // Materialize only the fields represented in the preview. Do not copy an entire
+        // settings screen's defaults (including unrelated thermal, network or profile keys).
+        val out = JSONObject(raw)
+        val fn = out.optJSONObject("Function") ?: JSONObject().also { out.put("Function", it) }
+        val am = fn.optJSONObject("AutoMode") ?: JSONObject().also { fn.put("AutoMode", it) }
+        val initial = AutoModeCfg.parse(raw)
+        fun field(name: String, old: Any, next: Any) {
+            if (old != next) am.put(name, next.toString())
+        }
+        field("cool_lean", if (initial.coolLeanPerf) "performance" else "", if (auto.coolLeanPerf) "performance" else "")
+        field("battery_bias", initial.batteryBias, auto.batteryBias)
+        field("learn_progress", initial.learnProgress, auto.learnProgress)
+        field("power_boost_jank_psi", initial.powerBoostJankPsi, auto.powerBoostJankPsi)
+        field("fsm_sustained_enter", initial.fsmSustainedEnter, auto.fsmSustainedEnter)
+        field("fsm_sustained_exit", initial.fsmSustainedExit, auto.fsmSustainedExit)
+        field("charge_lean", initial.chargeLean, auto.chargeLean)
+        field("night_quiet_enable", initial.nightQuietEnable, auto.nightQuietEnable)
+        field("night_start", initial.nightStart, auto.nightStart)
+        field("night_end", initial.nightEnd, auto.nightEnd)
+        for (change in changes.filter { it.stateKey.isNotBlank() }) {
+            val fsm = am.optJSONObject("fsm_policy") ?: JSONObject().also { am.put("fsm_policy", it) }
+            val state = fsm.optJSONObject(change.stateKey) ?: JSONObject().also { fsm.put(change.stateKey,it) }
+            val v = checkNotNull(states[change.stateKey])
+            when(change.kind) {
+                "cpu_l" -> state.put("maxL",v.maxL.toString())
+                "cpu_b" -> state.put("maxB",v.maxB.toString())
+                "gpu" -> state.put("gpu",v.gpu.toString())
+            }
+        }
+        return SurveyPlan(out.toStableString(), changes, warnings)
     }
 
     /** 只要最终文本(兼容旧调用点)。 */

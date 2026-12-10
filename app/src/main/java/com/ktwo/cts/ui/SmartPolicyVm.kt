@@ -50,6 +50,7 @@ data class SmartLiveStatus(
     val screenOn: Boolean = true,  // false=息屏(守护刷新变慢, 频率校验要放宽)
     val charging: Boolean = false, // 充电中(充电策略只在插电时生效)
     val valid: Boolean = false,
+    val learningWeight: Int? = null,
 ) {
     companion object {
         fun parse(raw: String): SmartLiveStatus {
@@ -73,6 +74,7 @@ data class SmartLiveStatus(
                 charging = gi("charging", 0) != 0,
                 // 只要能解析出任意 key=value 就算有效: 老模块字段集不同, 不能用 fsm 卡死。
                 valid = m.isNotEmpty(),
+                learningWeight = m["learning_weight"]?.toIntOrNull()?.takeIf { it in 0..1000 },
             )
         }
     }

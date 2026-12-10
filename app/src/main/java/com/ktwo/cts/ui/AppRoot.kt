@@ -33,7 +33,6 @@ import com.ktwo.cts.ui.fpsrecord.FpsRecordDetailScreen
 import com.ktwo.cts.ui.fpsrecord.FpsRecordListScreen
 import com.ktwo.cts.ui.fpsrecord.ThreadLoadScreen
 import com.ktwo.cts.ui.governor.GovernorParamsScreen
-import com.ktwo.cts.ui.memory.MemoryDetailScreen
 import com.ktwo.cts.ui.process.ProcessScreen
 import com.ktwo.cts.ui.threadalloc.ThreadAllocScreen
 import com.ktwo.cts.ui.threadalloc.ThreadRulesScreen
@@ -63,16 +62,15 @@ private val TABS = listOf(
 )
 
 // 「功能」hub 下属的子页面: 选中它们时底栏仍高亮「功能」tab。
-private val FEATURE_SUBROUTES = setOf("monitor", "records", "apps", "cpu", "automode", "perfmon")
+private val FEATURE_SUBROUTES = setOf("monitor", "records", "apps", "cpu", "automode")
 
-// 自带返回/沉浸的二级页, 隐藏底栏。
-// about 现在是底栏第4个 tab, 不再在此列表(始终显示底栏)。
-// about_setting 是关于 tab 下的设置子页, 隐藏底栏。
+// 自带返回/沉浸的二级页，隐藏底栏。活动保留在关于/智能版，AI 从功能页进入。
+private const val ACTIVITY_ROUTE = "activity"
 private val FULLSCREEN_ROUTES =
     setOf(
-        "about_setting", "automode", "pro", "perfmon", "fpsrecord",
+        "about_setting", "automode", "apps", "pro", ACTIVITY_ROUTE, "kin_ai?survey={survey}", "fpsrecord",
         "fpsrecord_detail/{id}", "fpsrecord_thread/{id}", "process", "threadalloc",
-        "threadalloc_rules", "memory", "governor", "docs", "coloros", "update",
+        "threadalloc_rules", "governor", "docs", "coloros", "update",
         "smartpolicy?survey={survey}",
     )
 
@@ -257,20 +255,20 @@ fun AppRoot() {
                     composable("home")     { HomeScreen() }
                     composable("features") {
                         FeaturesScreen(
-                            onOpenPerfMon  = { nav.navigate("perfmon") },
                             onOpenMonitor  = { nav.navigate("monitor") },
                             onOpenRecords  = { nav.navigate("records") },
                             onOpenApps     = { nav.navigate("apps") },
                             onOpenCpu      = { nav.navigate("cpu") },
                             onOpenAutoMode = { nav.navigate("automode") },
                             onOpenSmartPolicy = { nav.navigate("smartpolicy") },
-                            onOpenMemory = { nav.navigate("memory") },
                             onOpenColorOs = { nav.navigate("coloros") },
+                            onOpenThreadAlloc = { nav.navigate("threadalloc") },
+                            onOpenKinAi = { nav.navigate("kin_ai") { launchSingleTop = true } },
                         )
                     }
                     // 调速器参数入口已整合进 CPU 控制页(性能配置)。
                     composable("cpu")      { CpuControlScreen(onOpenGovernor = { nav.navigate("governor") }) }
-                    composable("apps")     { AppsScreen() }
+                    composable("apps")     { AppsScreen(onBack = { nav.popBackStack() }) }
                     composable("monitor")  { AutoMonitorScreen() }
                     composable("records")  { RecordsScreen() }
                     composable("logs")     { LogScreen() }
@@ -281,6 +279,7 @@ fun AppRoot() {
                             onOpenPro = { nav.navigate("pro") },
                             onOpenDocs = { nav.navigate("docs") },
                             onOpenUpdate = { nav.navigate("update") },
+                            onOpenActivity = { nav.navigate(ACTIVITY_ROUTE) { launchSingleTop = true } },
                         )
                     }
                     // 关于 tab 下的设置子页: App 级偏好(外观/检测更新/文档等)
@@ -320,10 +319,8 @@ fun AppRoot() {
                             openSurvey = backEntry.arguments?.getBoolean("survey") ?: false,
                             proUnlocked = proUnlocked,
                             onNeedPro = { nav.navigate("pro") },
+                            onOpenAiSurvey = { nav.navigate("kin_ai?survey=true") { launchSingleTop = true } },
                         )
-                    }
-                    composable("perfmon") {
-                        MonitorOverlayScreen(onBack = { nav.popBackStack() })
                     }
                     composable("process") {
                         ProcessScreen(onBack = { nav.popBackStack() })
@@ -341,9 +338,6 @@ fun AppRoot() {
                     composable("threadalloc_rules") {
                         ThreadRulesScreen(onBack = { nav.popBackStack() })
                     }
-                    composable("memory") {
-                        MemoryDetailScreen(onBack = { nav.popBackStack() })
-                    }
                     composable("governor") {
                         GovernorParamsScreen(onBack = { nav.popBackStack() })
                     }
@@ -351,7 +345,20 @@ fun AppRoot() {
                         ColorOsScreen(onBack = { nav.popBackStack() })
                     }
                     composable("pro") {
-                        ProUnlockScreen(onBack = { nav.popBackStack() })
+                        ProUnlockScreen(
+                            onBack = { nav.popBackStack() },
+                            onOpenActivity = { nav.navigate(ACTIVITY_ROUTE) { launchSingleTop = true } },
+                        )
+                    }
+                    composable(ACTIVITY_ROUTE) {
+                        ActivityScreen(onBack = { nav.popBackStack() })
+                    }
+                    composable("kin_ai?survey={survey}", arguments = listOf(navArgument("survey") {
+                        type = NavType.BoolType; defaultValue = false
+                    })) { backEntry ->
+                        KinAiScreen(onBack = { nav.popBackStack() },
+                            onNeedPro = { nav.navigate("pro") { launchSingleTop = true } },
+                            openSurvey = backEntry.arguments?.getBoolean("survey") == true)
                     }
                     composable("fpsrecord") {
                         FpsRecordListScreen(
@@ -435,7 +442,7 @@ fun AppRoot() {
                                         ctx, System.currentTimeMillis() + 24L * 60 * 60 * 1000
                                     )
                                 }
-                                nav.navigate("smartpolicy?survey=true")
+                                nav.navigate("kin_ai?survey=true")
                             }) { Text("去回答") }
                         },
                         dismissButton = {

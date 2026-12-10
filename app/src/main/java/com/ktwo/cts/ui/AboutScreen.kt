@@ -84,6 +84,7 @@ fun AboutScreen(
     onOpenPro: () -> Unit = {},
     onOpenDocs: () -> Unit = {},
     onOpenUpdate: () -> Unit = {},
+    onOpenActivity: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -210,12 +211,14 @@ fun AboutScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // —— 设置 / Pro 会员 / 使用文档 入口卡 ——
+                // —— 设置 / 智能版 / 活动 / 使用文档 ——
                 TonalCard(modifier = Modifier.fillMaxWidth()) {
                     Column {
                         LinkRow(icon = Icons.Outlined.Settings, title = "设置") { onOpenSetting() }
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        LinkRow(icon = Icons.Outlined.AutoAwesome, title = "解锁智能版 · Pro") { onOpenPro() }
+                        LinkRow(icon = Icons.Outlined.AutoAwesome, title = "智能版 · Pro") { onOpenPro() }
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        PrefNavRow(title = "活动", desc = "在线设备统计", onClick = onOpenActivity)
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                         LinkRow(icon = Icons.AutoMirrored.Outlined.MenuBook, title = "使用文档") { onOpenDocs() }
                     }

@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import com.ktwo.cts.BuildConfig
 import com.ktwo.cts.data.Prefs
+import com.ktwo.cts.license.KinActivity
 import com.ktwo.cts.license.License
 import com.ktwo.cts.root.RootShell
 import com.ktwo.cts.service.NotifyService
@@ -18,14 +19,18 @@ import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBar
 import com.ktwo.cts.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.ktwo.cts.ui.theme.ThemeMode
 import com.ktwo.cts.ui.theme.UiStyle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { KinActivity.trackForeground(applicationContext) }
+        }
         // 不在主线程 runBlocking 读 DataStore(冷启动卡顿/ANR 风险), 改协程异步
         lifecycleScope.launch {
             runCatching {

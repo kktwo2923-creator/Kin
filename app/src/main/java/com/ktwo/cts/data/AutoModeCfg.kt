@@ -14,7 +14,8 @@ import org.json.JSONObject
  *  enable           总开关(mode=auto 时是否真正接管;false 退回 balance)
  *  fsmEnable        主动调频(FSM):true=六状态实时调频率界;false=仅按学习 alpha 选整档
  *  coolLeanPerf     凉爽且低负载时是否允许冲性能档(对应 cool_lean="performance")
- *  learnRate        学习强度(/1000,1..1000)
+ *  learnRate        新学习速率(0..1000，0 暂停)
+ *  learnProgress    已有学习影响(-1 自动，0..1000 手动)
  *  tickSec          决策周期(秒,亮屏;2..120,默认2)
  *  drainHigh        高耗电判定(亮屏掉电率 %/h)
  *  autoBatteryEnable 低电自动省电开关
@@ -32,6 +33,7 @@ data class AutoModeCfg(
     // 空=默认(充电+亮屏+凉时朝均衡放, 更流畅)。保留字符串以便未来扩展其它取值。
     val chargeLean: String = "",
     val learnRate: Int = 80,
+    val learnProgress: Int = -1,
     val tickSec: Int = 2,
     val drainHigh: Int = 14,
     val autoBatteryEnable: Boolean = true,
@@ -50,7 +52,7 @@ data class AutoModeCfg(
     val fsmSustainedEnter: Int = 54,
     val fsmSustainedExit: Int = 48,
     // Smart Battery Bias(ASB):手动把智能模式往省电推,直接加到有效 alpha。0=关,越大越省电、略掉跟手。仅影响智能档。
-    val batteryBias: Int = 0,
+    val batteryBias: Long = 0L,
     // 卡顿补救灵敏度: PSI cpu some avg10(%) ≥ 此值触发 uclamp boost(0..100, daemon 默认 20)。
     // 问卷把「日常卡不卡」同时映射到这里——上限只是天花板, 触发更早才会真的抬频。
     val powerBoostJankPsi: Int = 20,
@@ -105,12 +107,14 @@ data class AutoModeCfg(
                 val bgTrim = fn.optJSONObject("BgTrim") ?: JSONObject()
                 val touchBoost = fn.optJSONObject("TouchBoost") ?: JSONObject()
                 val d = EMPTY
+                val tune = SmartTuningValues.from(a)
                 AutoModeCfg(
                     enable            = a.boolOf("enable", d.enable),
                     fsmEnable         = a.boolOf("fsm_enable", d.fsmEnable),
                     coolLeanPerf      = a.optString("cool_lean").trim().equals("performance", true),
                     chargeLean        = a.optString("charge_lean").trim().lowercase(),
-                    learnRate         = a.intOf("learn_rate", d.learnRate),
+                    learnRate         = tune.learnRate,
+                    learnProgress     = tune.learnProgress,
                     tickSec           = a.intOf("tick_sec", d.tickSec),
                     drainHigh         = a.intOf("drain_high", d.drainHigh),
                     autoBatteryEnable = a.boolOf("auto_battery_enable", d.autoBatteryEnable),
@@ -126,7 +130,7 @@ data class AutoModeCfg(
                     vetoTemp          = a.intOf("veto_temp", d.vetoTemp),
                     fsmSustainedEnter = a.intOf("fsm_sustained_enter", d.fsmSustainedEnter),
                     fsmSustainedExit  = a.intOf("fsm_sustained_exit", d.fsmSustainedExit),
-                    batteryBias       = a.intOf("battery_bias", d.batteryBias),
+                    batteryBias       = tune.batteryBias,
                     powerBoostJankPsi = a.intOf("power_boost_jank_psi", d.powerBoostJankPsi),
                     sysTuneEnable     = sysTune.boolOf("enable", d.sysTuneEnable),
                     bootTrimEnable    = bootTrim.boolOf("enable", d.bootTrimEnable),
@@ -158,7 +162,8 @@ data class AutoModeCfg(
         a.put("fsm_enable", fsmEnable.toString())
         a.put("cool_lean", if (coolLeanPerf) "performance" else "")
         a.put("charge_lean", if (chargeLean == "saver") "saver" else "")
-        a.put("learn_rate", learnRate.coerceIn(1, 1000).toString())
+        a.put("learn_rate", learnRate.coerceIn(0, 1000).toString())
+        if (learnProgress != -1 || a.has("learn_progress")) a.put("learn_progress", learnProgress.coerceIn(-1, 1000).toString())
         a.put("tick_sec", tickSec.coerceIn(2, 120).toString())
         a.put("drain_high", drainHigh.coerceIn(1, 100).toString())
         a.put("auto_battery_enable", autoBatteryEnable.toString())
@@ -174,7 +179,7 @@ data class AutoModeCfg(
         a.put("veto_temp", vetoTemp.coerceIn(40, 110).toString())
         a.put("fsm_sustained_enter", enter.coerceIn(40, 100).toString())
         a.put("fsm_sustained_exit", exit.coerceIn(35, 99).toString())
-        a.put("battery_bias", batteryBias.coerceIn(0, 300).toString())
+        a.put("battery_bias", batteryBias.coerceAtLeast(0L).toString())
         a.put("power_boost_jank_psi", powerBoostJankPsi.coerceIn(0, 100).toString())
 
         // ── 系统优化 (ASB):写 Function.SysTune / BootTrim / BgTrim(与 AutoMode 同级) ──

@@ -12,15 +12,13 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.DeveloperMode
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DeveloperBoard
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,7 +48,6 @@ private data class FeatureItem(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeaturesScreen(
-    onOpenPerfMon: () -> Unit = {},
     onOpenMonitor: () -> Unit = {},
     onOpenRecords: () -> Unit = {},
     onOpenApps: () -> Unit = {},
@@ -58,7 +55,8 @@ fun FeaturesScreen(
     onOpenAutoMode: () -> Unit = {},
     onOpenSmartPolicy: () -> Unit = {},
     onOpenColorOs: () -> Unit = {},
-    onOpenMemory: () -> Unit = {},
+    onOpenThreadAlloc: () -> Unit = {},
+    onOpenKinAi: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val proUnlocked by Prefs.proUnlockedFlow(ctx).collectAsState(initial = false)
@@ -88,7 +86,16 @@ fun FeaturesScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // —— 分组一: 智能调度(含其设置), 置顶 ——
+            TonalCard(Modifier.fillMaxWidth()) {
+                PrefNavRow(
+                    title = "AI 调节",
+                    desc = "云端建议 · 预览确认后手动应用",
+                    icon = Icons.Outlined.AutoAwesome,
+                    onClick = onOpenKinAi,
+                )
+            }
+
+            // —— 分组一: 智能调度(含其设置) ——
             FeatureGrid(
                 "智能调度",
                 listOf(
@@ -115,16 +122,9 @@ fun FeaturesScreen(
             )
 
             // —— 分组二: 设备监测 ——
-            // 入口策略(用户拍板 2026-11-04): 帧率记录移除; 进程管理器置灰「暂不开放」;
-            // 内存详情保留。页面与路由保留, 之后要恢复只需补一个 FeatureItem。
             FeatureGrid(
                 "设备监测",
                 listOf(
-                    FeatureItem(
-                        Icons.Outlined.Speed, "性能监控",
-                        "应用内实时大屏仪表盘: CPU/GPU/温度/帧率/功耗/内存",
-                        onClick = onOpenPerfMon,
-                    ),
                     FeatureItem(
                         Icons.Outlined.Layers, "悬浮窗管理器",
                         "五个独立监视悬浮窗, 展开选择",
@@ -142,11 +142,6 @@ fun FeaturesScreen(
                         disabled = true,
                         onClick = {},
                     ),
-                    FeatureItem(
-                        Icons.Outlined.DeveloperMode, "内存详情",
-                        "各进程内存占用、PSS 排名与泄漏观察",
-                        onClick = onOpenMemory,
-                    ),
                 ),
             )
 
@@ -157,14 +152,14 @@ fun FeaturesScreen(
                 listOf(
                     FeatureItem(
                         Icons.Outlined.Apps, "应用策略",
-                        "为每个应用单独指定调度档位",
+                        "单独设置，或多选应用批量设置场景",
                         onClick = onOpenApps,
                     ),
                     FeatureItem(
                         Icons.Outlined.AccountTree, "线程分配",
-                        "暂不开放: 按应用绑核/实时优先级将在后续版本恢复",
-                        disabled = true,
-                        onClick = {},
+                        "按游戏启用渲染与引擎线程亲和",
+                        locked = !proUnlocked,
+                        onClick = onOpenThreadAlloc,
                     ),
                     FeatureItem(
                         Icons.Outlined.DeveloperBoard, "性能配置",

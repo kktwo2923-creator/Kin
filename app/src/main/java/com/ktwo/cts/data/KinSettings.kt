@@ -136,6 +136,77 @@ object KinSettings {
         }
     }
 
+    /** Locked compare, narrow patch, and full readback. Keep the existing file format and other keys. */
+    internal suspend fun applySmartPlan(
+        ctx: Context, before: String, proposed: String, allowed: () -> Boolean,
+    ): String? = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        writeMutex.withLock {
+            var attempted = false
+            try {
+                val raw = RootShell.readConfigRaw()
+                val cfg = JSONObject(raw)
+                val overlay = RootShell.readSettingsForEdit()?.let(::JSONObject) ?: JSONObject()
+                SmartPlanPatch.merge(cfg, overlay)
+                val live = RootShell.readAutoStatusSnapshot()
+                if (cfg.toStableString() != before || (live.mode ?: RootShell.readModeFile()) != "auto" || !allowed() ||
+                    !SmartTuningValues.supported(RootShell.readInstalledKinModuleProp()) || live.alive != true ||
+                    !live.raw.lineSequence().any { it.trim() == "smart_tuning_protocol=2" } ||
+                    !KinAiFreshness.current(live.raw, System.currentTimeMillis() / 1000))
+                    return@withLock "配置、智能档或权限已变化，未写入。"
+                val next = JSONObject(proposed)
+                if (SmartPlanPatch.patch(overlay, cfg, next).isEmpty()) return@withLock null
+                val text = overlay.toStableString()
+                attempted = true
+                RootShell.writeSettingsRaw(text)
+                val readback = RootShell.readSettingsForEdit()?.let(::JSONObject)
+                if (readback == null || readback.toStableString() != text)
+                    return@withLock "保存后回读未确认，请重新读取设置。"
+                // RootShell signals failure if the post-commit touch fails. Exact readback still proves the persisted file.
+                runCatching { java.io.File(ctx.filesDir, "settings_backup.json").writeText(text) }
+                null
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { if (attempted) "已尝试保存，回读失败。" else "不能确认配置，未继续写入。" }
+        }
+    }
+
+    /** 游戏编辑有严格的能力/读回要求，直接修改覆盖层的单键，不重建 settings 文档。 */
+    internal suspend fun gameAffinity(
+        ctx: Context,
+        edit: GameAffinityConfig.Edit? = null,
+    ): ThreadAllocDaemonCfg.Result = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            val prop = RootShell.readInstalledKinModuleProp()
+                ?: return@withLock ThreadAllocDaemonCfg.Result.Error("无法读取模块，请检查 Root 权限后重试")
+            if (!GameAffinityConfig.supported(prop)) return@withLock ThreadAllocDaemonCfg.Result.Unsupported
+            var attemptedWrite = false
+            try {
+                val overlay = RootShell.readSettingsForEdit()
+                val before = GameAffinityConfig.read(overlay)
+                if (edit == null) return@withLock ThreadAllocDaemonCfg.Result.Ready(before)
+                val next = GameAffinityConfig.merge(overlay, edit)
+                val expected = GameAffinityConfig.read(next)
+                attemptedWrite = true
+                val written = RootShell.writeSettingsRaw(next)
+                val readback = RootShell.readSettingsForEdit()
+                val actual = GameAffinityConfig.read(readback)
+                val matched = readback?.trimEnd() == next.trimEnd() && actual == expected
+                if (matched && written) {
+                    runCatching { java.io.File(ctx.filesDir, "settings_backup.json").writeText(readback!!) }
+                    ThreadAllocDaemonCfg.Result.Ready(actual)
+                } else {
+                    ThreadAllocDaemonCfg.Result.Ready(actual, "保存未确认，请检查 Root 权限后重试")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                ThreadAllocDaemonCfg.Result.Error("名单过长，请减少所选应用后重试")
+            } catch (_: Exception) {
+                ThreadAllocDaemonCfg.Result.Error(if (attemptedWrite) "保存后无法核实，请重新读取设置"
+                    else "无法读取游戏设置，请检查 Root 权限及配置文件后重试")
+            }
+        }
+    }
+
     /**
      * BootReceiver 开机恢复: 用 App 私有备份写回 config.json / settings.json。
      * 与写入器同锁, 避免"恢复旧备份"横插进正在进行的保存把新写盖掉。
