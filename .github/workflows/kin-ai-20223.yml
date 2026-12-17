@@ -35,10 +35,11 @@ jobs:
           settingsEvaluated { s ->
             s.pluginManagement.repositories.clear()
             s.pluginManagement.repositories { google(); mavenCentral(); gradlePluginPortal() }
-            s.dependencyResolutionManagement.repositories.clear()
-            s.dependencyResolutionManagement.repositories {
-              google(); mavenCentral()
-              maven { url = uri('https://jitpack.io'); content { includeGroup 'com.github.topjohnwu.libsu' } }
+            // Keep the exclusive Maven Central repository instance for COUI.
+            def repos = s.dependencyResolutionManagement.repositories
+            repos.removeAll { it.url.host == 'maven.aliyun.com' }
+            repos.findAll { it.url.host == 'jitpack.io' }.each { r ->
+              r.content { includeGroup 'com.github.topjohnwu.libsu' }
             }
           }
           EOF
