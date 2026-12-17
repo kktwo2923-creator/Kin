@@ -42,8 +42,10 @@ internal fun KinAiCurrentConfigCard(
                         Text("待生效配置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Values(data.configured, null)
                     }
-                    Text(if (data.ready) kinText("AI 仅建议调整以上三项，不会切换运行模式。",
-                             "AI 只给这三项出主意，不会切换运行模式哦。")
+                    if (shown.batteryBias > 500L) Text("省电偏移偏高，可能让亮屏上限过低。建议先检查学习参数和充电偏好。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text(if (data.ready) kinText("选择下方调节范围。每次只改已确认的目标，不切换运行档。",
+                             "选好这次想调的目标，先看预览，确认后才改哦。")
                          else "只有在配套模块的亮屏智能档中才能应用 AI 建议。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

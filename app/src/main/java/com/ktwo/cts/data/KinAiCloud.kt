@@ -55,13 +55,17 @@ internal object KinAiCloud {
     }
 
     /** Retry with the same request string so the server can return a cached result without double charging. */
-    suspend fun tune(context: Context, request: String, current: SmartTuningValues): Result<Suggestion> =
+    suspend fun tune(context: Context, request: String, current: SmartTuningValues,
+                     strategy: KinAiStrategy.Input? = null): Result<Suggestion> =
         withContext(Dispatchers.IO) {
             val target = endpoint ?: return@withContext Result.Error("CLOUD_NOT_CONFIGURED")
             val id = try { installationId(context) } catch (_: Exception) {
                 return@withContext Result.Error("INSTALLATION_STORAGE")
             }
             val bytes = try {
+                val body = JSONObject(request)
+                require(body.has("strategy") == (strategy != null))
+                if (strategy != null) require(body.getJSONObject("strategy").toStableString() == JSONObject(strategy.wire).toStableString())
                 KinAiGuestProtocol.attach(request, id).toByteArray(Charsets.UTF_8)
             } catch (_: Exception) { return@withContext Result.Error("INVALID_TUNE_REQUEST") }
             try {
@@ -91,7 +95,9 @@ internal object KinAiCloud {
                         val code = body.optJSONObject("error")?.opt("code") as? String
                         return@withContext Result.Error(code?.takeIf(codeFormat::matches) ?: "SERVICE_UNAVAILABLE", retry, quota)
                     }
-                    if (quota == null || KinAiPolicy.parseRecommendation(body, current) == null)
+                    val valid = if (strategy == null) KinAiPolicy.parseRecommendation(body, current) != null
+                        else KinAiStrategy.parse(body, strategy) != null
+                    if (quota == null || !valid)
                         return@withContext Result.Error("BAD_RESPONSE", quota = quota)
                     Result.Ok(Suggestion(body, quota))
                 } finally { conn.disconnect() }

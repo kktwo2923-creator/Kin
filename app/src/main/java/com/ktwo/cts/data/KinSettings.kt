@@ -43,6 +43,11 @@ object KinSettings {
     // 把"读→合并→改→写"整体串行化 —— 锁外读到的旧视图不会再被用作写基线。
     private val writeMutex = Mutex()
 
+    /** Performance, AI and BootReceiver must serialize the complete read/modify/backup cycle. */
+    internal suspend fun <T> lockedConfig(block: () -> T): T = withContext(Dispatchers.IO) {
+        writeMutex.withLock { block() }
+    }
+
     /** config ⊕ settings 合并视图(settings 逐键深覆盖 Function 段)。任一文件坏了都尽力返回可用视图。只读展示用。 */
     fun merged(): String {
         val cfgRaw = runCatching { RootShell.readConfigRaw() }.getOrDefault("")
@@ -138,18 +143,25 @@ object KinSettings {
 
     /** Locked compare, narrow patch, and full readback. Keep the existing file format and other keys. */
     internal suspend fun applySmartPlan(
-        ctx: Context, before: String, proposed: String, allowed: () -> Boolean,
+        ctx: Context, before: String, proposed: String, version: String?, checkCloudBias: Boolean,
+        allowed: () -> Boolean,
     ): String? = withContext(kotlinx.coroutines.Dispatchers.IO) {
         writeMutex.withLock {
             var attempted = false
             try {
-                val raw = RootShell.readConfigRaw()
+                val raw = RootShell.readConfigForEdit()
                 val cfg = JSONObject(raw)
                 val overlay = RootShell.readSettingsForEdit()?.let(::JSONObject) ?: JSONObject()
                 SmartPlanPatch.merge(cfg, overlay)
                 val live = RootShell.readAutoStatusSnapshot()
+                val prop = RootShell.readInstalledKinModuleProp()
+                val actualVersion = prop?.lineSequence()?.firstOrNull { it.startsWith("versionCode=") }?.substringAfter('=')
+                val current = SmartTuningValues.fromConfig(before)
+                if (checkCloudBias && (!KinAiCurrentConfig.matchesLoaded(current, live.raw) ||
+                    !KinAiTuning.biasSafe(current.batteryBias, SmartTuningValues.fromConfig(proposed).batteryBias, live.raw)))
+                    return@withLock "当前学习参数或省电强度已变化，未写入，请重新生成建议。"
                 if (cfg.toStableString() != before || (live.mode ?: RootShell.readModeFile()) != "auto" || !allowed() ||
-                    !SmartTuningValues.supported(RootShell.readInstalledKinModuleProp()) || live.alive != true ||
+                    actualVersion != version || !SmartTuningValues.supported(prop) || live.alive != true ||
                     !live.raw.lineSequence().any { it.trim() == "smart_tuning_protocol=2" } ||
                     !KinAiFreshness.current(live.raw, System.currentTimeMillis() / 1000))
                     return@withLock "配置、智能档或权限已变化，未写入。"
@@ -157,12 +169,14 @@ object KinSettings {
                 if (SmartPlanPatch.patch(overlay, cfg, next).isEmpty()) return@withLock null
                 val text = overlay.toStableString()
                 attempted = true
-                RootShell.writeSettingsRaw(text)
+                val signalled = RootShell.writeSettingsRaw(text)
                 val readback = RootShell.readSettingsForEdit()?.let(::JSONObject)
-                if (readback == null || readback.toStableString() != text)
+                if (readback == null || readback.toStableString() != text ||
+                    JSONObject(RootShell.readSettingsRaw()).toStableString() != text || RootShell.readConfigForEdit() != raw)
                     return@withLock "保存后回读未确认，请重新读取设置。"
-                // RootShell signals failure if the post-commit touch fails. Exact readback still proves the persisted file.
-                runCatching { java.io.File(ctx.filesDir, "settings_backup.json").writeText(text) }
+                val saved = runCatching { KinAiTransaction.backup(ctx, false, text) }.isSuccess
+                if (!saved) return@withLock "配置已保存，开机备份未确认，请核对设置。"
+                if (!signalled) return@withLock "配置已回读，但重载通知未确认，请核对守护。"
                 null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { if (attempted) "已尝试保存，回读失败。" else "不能确认配置，未继续写入。" }

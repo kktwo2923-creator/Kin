@@ -27,6 +27,7 @@ import com.ktwo.cts.data.KinAiPrompts
 import com.ktwo.cts.data.KinAiGuestProtocol
 import com.ktwo.cts.data.KinAiTuning
 import com.ktwo.cts.data.KinAiPolicy
+import com.ktwo.cts.data.KinAiStrategy
 import com.ktwo.cts.data.AutoModeCfg
 import com.ktwo.cts.data.SmartPolicyCfg
 import com.ktwo.cts.data.SurveyAnswers
@@ -91,6 +92,10 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
     var surveyBase by remember { mutableStateOf<KinAiTuning.Snapshot?>(null) }
     val unlocked by Prefs.proUnlockedFlow(context).collectAsState(initial = false)
     var confirmApply by remember { mutableStateOf(false) }
+    var targetId by rememberSaveable { mutableStateOf("") }
+    val target = KinAiStrategy.targets.firstOrNull { "${it.kind}/${it.id}" == targetId }
+    var undo by remember { mutableStateOf<KinAiTuning.Undo?>(null) }
+    var confirmUndo by remember { mutableStateOf(false) }
 
     fun notice(text: String, isError: Boolean = false) { message = text; error = isError }
     fun explain(result: KinAiCloud.Result.Error) {
@@ -109,6 +114,8 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
             "GUEST_NETWORK_QUOTA", "NETWORK_QUOTA_EXHAUSTED" -> "当前网络的今日建议额度已用完。"
             "INSTALLATION_STORAGE" -> "无法保存本机匿名标识，未发起云建议。"
             "INVALID_TUNING_GOAL" -> "提示词格式不受支持，请修正后再试。参数未修改。"
+            "INVALID_TUNE_REQUEST", "INVALID_STRATEGY" -> if (target != null)
+                "云端暂不支持此策略或请求未通过校验。可用本地预览；未自动重试。" else "建议请求未被接受，参数未修改。"
             "BAD_RESPONSE" -> "云端响应未通过校验，参数未修改。"
             else -> "未能生成建议，可改用本地问答。参数未修改。"
         }
@@ -145,7 +152,7 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
         if (openSurvey && !opened && !loading && unlocked) { opened = true; startSurvey() }
     }
 
-    fun generate(useCloud: Boolean) {
+    fun generate(useCloud: Boolean, direction: Int = 0) {
         if (useCloud && !KinAiCloud.isConfigured) {
             explain(KinAiCloud.Result.Error("CLOUD_NOT_CONFIGURED")); return
         }
@@ -159,6 +166,16 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
             try {
                 val snapshot = KinAiTuning.readSnapshot()
                 if (!validate(snapshot) || snapshot == null) return@launch
+                val input = if (target == null) null else try {
+                    KinAiTuning.strategyInput(snapshot, target)
+                } catch (e: IllegalArgumentException) {
+                    notice(e.message ?: "暂时无法读取所选目标。", true); return@launch
+                }
+                if (!useCloud && input != null) {
+                    preview = KinAiTuning.localPreview(snapshot, input, direction)
+                    notice("本地预览已生成。未请求云端，也未应用。")
+                    return@launch
+                }
                 if (!useCloud) {
                     if (survey == null) return@launch
                     preview = KinAiTuning.preview(snapshot, survey)
@@ -169,22 +186,38 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                     notice("守护尚未确认加载当前参数，未发送请求。刷新后重试。", true)
                     return@launch
                 }
-                val key = KinAiGuestProtocol.retryKey(snapshot.raw, snapshot.mode, snapshot.version, preference, surveyJson, goal)
+                val key = KinAiGuestProtocol.retryKey(snapshot.raw, snapshot.mode, snapshot.version, preference,
+                    surveyJson.takeIf { input == null }, goal, input?.wire)
                 val cached = pending?.takeIf { it.key == key }
+                if (cached == null && pending != null) {
+                    pending = null
+                    notice("配置或目标已变，旧请求不能重用。请确认后再发起新请求。", true)
+                    return@launch
+                }
                 // If the quota is exhausted, only a retry of the exact previous request is useful.
                 if (cached == null && quota?.takeIf { it.isCurrent() }?.remaining == 0) {
                     pending = null
                     notice("本次安装的今日额度已用完，北京时间 00:00 重置。", true)
                     return@launch
                 }
-                val request = cached?.request ?: KinAiTuning.makeRequest(snapshot, preference, UUID.randomUUID().toString(), survey, goal)
+                val request = cached?.request ?: KinAiTuning.makeRequest(snapshot, preference, UUID.randomUUID().toString(),
+                    survey.takeIf { input == null }, goal, input)
                 pending = PendingAdvice(request, key)
                 action = language.pick("正在请求云端建议", "等一下，云端建议正在请求中…")
-                when (val result = KinAiCloud.tune(context, request, snapshot.values)) {
+                when (val result = KinAiCloud.tune(context, request, snapshot.values, input)) {
                     is KinAiCloud.Result.Ok -> {
                         quota = result.value.quota; now = Instant.now()
-                        val advice = KinAiPolicy.parseRecommendation(result.value.response, snapshot.values)
                         pending = null
+                        if (input != null) {
+                            val response = KinAiStrategy.parse(result.value.response, input)
+                            if (response == null) notice("上限建议未通过校验，未修改。", true)
+                            else {
+                                preview = KinAiTuning.strategyPreview(snapshot, input, response)
+                                notice("已核对本机频点，请检查下方预览。尚未应用。")
+                            }
+                            return@launch
+                        }
+                        val advice = KinAiPolicy.parseRecommendation(result.value.response, snapshot.values)
                         if (advice == null) notice("建议未通过 Kin 参数校验，未修改。", true)
                         else {
                             preview = KinAiTuning.preview(snapshot, survey, advice)
@@ -230,6 +263,11 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
             }
             TonalCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KinAiTargetPicker(target, !loading) { picked ->
+                        targetId = picked?.let { "${it.kind}/${it.id}" }.orEmpty()
+                        pending = null; preview = null; confirmApply = false; notice("")
+                    }
+                    HorizontalDivider()
                     KinAiPromptEditor(prompt, { draft ->
                         // Only content that changes the normalized request invalidates a retry.
                         if (KinAiPrompts.effective(draft) != KinAiPrompts.effective(prompt)) {
@@ -248,12 +286,23 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                     Button(onClick = { generate(true) }, enabled = KinAiCloud.isConfigured && !loading && KinAiPrompts.effective(prompt) != null &&
                         (visibleQuota?.remaining != 0 || pending != null),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("AI 调节") }
-                    Text(if (!KinAiCloud.isConfigured) "当前版本未配置云建议接口；本地问答仍可使用。"
+                    Text(if (!KinAiCloud.isConfigured) "当前版本未配置云建议接口；仍可使用本地预览。"
+                         else if (target != null && pending == null)
+                             "点 AI 调节才发送提示词、匿名安装标识、必要读数和所选上限。不带应用列表；确认前不写入。"
                          else if (pending == null) kinText(
                             "免登录 · 点按钮才发送提示词和必要的设备读数。建议先预览，确认才修改。",
                             "不用登录。点了才发提示词和必要的设备读数。先预览，确认了才改哦。",
                         ) else "再次点「AI 调节」会重试同一请求，不重复扣有效次数。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (target != null) {
+                        Text("本地预览 · 不联网，不使用提示词和问答", style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((step, title) in listOf(-1 to "更省电", 1 to "更流畅")) {
+                                OutlinedButton(enabled = !loading, onClick = { generate(false, step) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(title) }
+                            }
+                        }
+                    }
                     if (loading) Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -264,10 +313,18 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                         color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                 }
             }
+            undo?.let {
+                OutlinedButton(onClick = { confirmUndo = true }, enabled = !loading,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("撤销上次策略修改 · 仅本页") }
+            }
             preview?.let { shown ->
                 TonalCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("统一预览 · 未应用", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                        shown.strategy?.let { input ->
+                            Text("${aiSections.getValue(input.target.kind)} · ${input.target.label}",
+                                style = MaterialTheme.typography.titleSmall)
+                        }
                         shown.summary?.let { Text(it) }
                         shown.changes.forEach { c -> Text("${c.label}：${c.from} → ${c.to}",
                             style = MaterialTheme.typography.bodyMedium) }
@@ -281,7 +338,7 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                     }
                 }
             }
-            TonalCard(Modifier.fillMaxWidth()) {
+            if (target == null) TonalCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("问答调优", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                     Text(if (survey == null) "可独立预览本地问答，不扣云端额度。"
@@ -307,11 +364,38 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                 notice("问答草稿已就绪。请选择本地预览或 AI 联合预览。")
             })
     }
+    val rollback = undo
+    if (confirmUndo && rollback != null) AlertDialog(
+        onDismissRequest = { confirmUndo = false },
+        title = { Text("撤销上次策略修改？") },
+        text = { Text("恢复上次写入前的配置。配置或设备状态不再匹配时将拒绝撤销，不覆盖后续修改。学习记录不回退。") },
+        confirmButton = {
+            TextButton(enabled = !loading, onClick = {
+                confirmUndo = false
+                scope.launch {
+                    loading = true; action = "正在核对并恢复"; preview = null; pending = null
+                    try {
+                        val result = KinAiTuning.undo(context, rollback) { unlocked }
+                        notice(result.message, !result.ok)
+                        if (result.ok) undo = null
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { notice("恢复未确认，请重新核对配置。", true) }
+                    finally { loading = false; action = "" }
+                }
+            }) { Text("确认撤销") }
+        },
+        dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("取消") } },
+    )
     val selected = preview
     if (confirmApply && selected != null) AlertDialog(
         onDismissRequest = { if (!loading) confirmApply = false },
         title = { Text("确认应用参数？") },
-        text = { Text("仅应用已预览的变更；若配置、模块或智能档已变化，将拒绝写入。") },
+        text = {
+            val input = selected.strategy
+            Text(if (input == null) "仅应用已预览的变更；若配置、模块或智能档已变化，将拒绝写入。"
+                else "仅保存${aiSections.getValue(input.target.kind)} · ${input.target.label}的 ${selected.changes.size} 项上限。" +
+                    "不会切换运行档。下一次修改或离开本页后无法在这里撤销。")
+        },
         confirmButton = {
             TextButton(enabled = !loading, onClick = {
                 confirmApply = false
@@ -319,6 +403,7 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                     loading = true; action = "正在核对并保存"; notice("")
                     try {
                         val result = KinAiTuning.apply(context, selected) { unlocked }
+                        if (result.ok) undo = result.undo
                         notice(result.message, !result.ok)
                         preview = null
                         pending = null
