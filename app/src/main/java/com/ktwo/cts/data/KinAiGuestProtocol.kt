@@ -21,11 +21,11 @@ internal object KinAiGuestProtocol {
     }
 
     data class RetryKey(val rawConfig: String, val mode: String, val version: String?,
-                        val preference: String, val surveyDraft: String?, val goal: String?)
+                        val preference: String, val surveyDraft: String?, val goal: String?, val strategy: String? = null)
 
     fun retryKey(rawConfig: String, mode: String, version: String?, preference: String,
-                 surveyDraft: String?, goal: String? = null) =
-        RetryKey(rawConfig, mode, version, preference, surveyDraft, goal?.let { requireNotNull(KinAiPrompts.effective(it)) })
+                 surveyDraft: String?, goal: String? = null, strategy: String? = null) =
+        RetryKey(rawConfig, mode, version, preference, surveyDraft, goal?.let { requireNotNull(KinAiPrompts.effective(it)) }, strategy)
 
     fun validId(value: String): Boolean = nonceFormat.matches(value) && value != emptyNonce
 
@@ -33,7 +33,8 @@ internal object KinAiGuestProtocol {
         require(validId(installationId))
         val body = JSONObject(request)
         val keys = body.keys().asSequence().toSet()
-        require(keys.containsAll(required) && keys.all { it in required || it == "answers" || it == "goal" })
+        require(keys.containsAll(required) && keys.all { it in required || it == "answers" || it == "goal" || it == "strategy" })
+        if (body.has("strategy")) require(!body.has("answers") && KinAiStrategy.validWire(body.getJSONObject("strategy")))
         require(requestId.matches(body.get("requestId") as String))
         require((body.get("preference") as String) in setOf("balanced", "battery", "smooth"))
         require(body.optJSONObject("telemetry") != null)

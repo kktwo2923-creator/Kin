@@ -493,13 +493,22 @@ object RootShell {
         return shOut("cat $SETTINGS 2>/dev/null").joinToString("\n")
     }
 
+    /** Strict config read, separate from the display-only fast path. Never accept a partial cat. */
+    internal fun readConfigForEdit(): String {
+        check(isRooted())
+        val path = shellQuote(CONFIG)
+        val r = sh("[ -f $path ] && [ ! -L $path ] && [ -s $path ] && cat $path")
+            ?.takeIf { it.isSuccess } ?: error("Cannot read config")
+        return r.out.joinToString("\n").also { check(it.isNotBlank()) }
+    }
+
     /** 编辑专用。返回 null 仅表示确认不存在；读取错误抛出，禁止当成空配置重写。 */
     internal fun readSettingsForEdit(): String? {
         check(isRooted()) { "Root unavailable" }
         val file = shellQuote(SETTINGS)
         val dir = shellQuote(CTS_DIR)
         val result = sh("if [ -e $file ] || [ -L $file ]; then echo present; " +
-            "[ -f $file ] && cat $file; elif [ -d $dir ] && [ -x $dir ] && [ -r $dir ]; then echo missing; " +
+            "[ -f $file ] && [ ! -L $file ] && [ -s $file ] && cat $file; elif [ -d $dir ] && [ -x $dir ] && [ -r $dir ]; then echo missing; " +
             "else false; fi")?.takeIf { it.isSuccess } ?: error("Cannot read settings")
         return when (result.out.firstOrNull()) {
             "present" -> result.out.drop(1).joinToString("\n")

@@ -294,28 +294,23 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
     /** 把当前编辑的画像合并写回 config.json,保留其它画像与未知字段。 */
     fun save() {
         val p = _editing.value ?: return
+        val source = _cfg.value
         viewModelScope.launch {
             // JSONObject 操作 / Shell 调用均可能抛;兜底避免 viewModelScope 里未捕获异常闪退。
             val ok = runCatching {
                 // 先把输入读出来, 再判合并结果是否真的产生新文档: mergeProfileInto
                 // 遇到坏 JSON 会原样返回, 这种"原样返回"不能当成功写回(通篇检测 #14)。
-                val input = withContext(Dispatchers.IO) {
-                    RootShell.readConfigRaw().ifBlank { _cfg.value.rawJson }
+                val written = com.ktwo.cts.data.KinSettings.lockedConfig {
+                    val input = RootShell.readConfigForEdit()
+                    if (input.trim() != source.rawJson.trim() || source.profiles.isEmpty())
+                        return@lockedConfig false
+                    val merged = source.mergeProfileInto(input, p)
+                    if (merged == input || !RootShell.writeConfigRaw(merged) ||
+                        RootShell.readConfigForEdit().trim() != merged.trim()) return@lockedConfig false
+                    runCatching { java.io.File(getApplication<Application>().filesDir, "config_backup.json").writeText(merged) }
+                    true
                 }
-                val merged = _cfg.value.mergeProfileInto(input, p)
-                val valid = merged != input && _cfg.value.profiles.isNotEmpty()
-                val written = valid && withContext(Dispatchers.IO) { RootShell.writeConfigRaw(merged) }
-                if (written) {
-                    // 备份到 App 私有目录;模块开机脚本会用默认 config 覆盖 sdcard,
-                    // BootReceiver 开机后用此备份恢复用户配置。
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            java.io.File(getApplication<Application>().filesDir, "config_backup.json")
-                                .writeText(merged)
-                        }
-                    }
-                    reload()
-                }
+                if (written) reload()
                 written
             }.getOrDefault(false)
             _saveResult.value = ok
@@ -329,7 +324,7 @@ class CpuControlVm(app: Application) : AndroidViewModel(app) {
      */
     fun restoreDefaults(alsoPerapp: Boolean) {
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val ok = com.ktwo.cts.data.KinSettings.lockedConfig {
                 val r = runCatching { RootShell.restoreDefaultConfig(alsoPerapp) }.getOrDefault(false)
                 if (r) {
                     runCatching {
