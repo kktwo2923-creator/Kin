@@ -22,6 +22,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.ktwo.cts.data.KinAiCloud
+import com.ktwo.cts.data.KinAiOpenAi
+import com.ktwo.cts.data.KinAiProviderConfig
 import com.ktwo.cts.data.KinAiCurrentConfig
 import com.ktwo.cts.data.KinAiPrompts
 import com.ktwo.cts.data.KinAiGuestProtocol
@@ -62,6 +64,11 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
     }
     var loading by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf("") }
+    var providerSaved by remember { mutableStateOf(KinAiProviderConfig.load(context)) }
+    var customSelected by rememberSaveable { mutableStateOf(providerSaved.useCustom) }
+    var editProvider by remember { mutableStateOf(false) }
+    val customConfigured = providerSaved.isConfigured && KinAiOpenAi.isConfigured(context)
+    val activeCloudConfigured = if (customSelected) customConfigured else KinAiCloud.isConfigured
     var message by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
     var prompt by rememberSaveable { mutableStateOf("") }
@@ -153,10 +160,12 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
     }
 
     fun generate(useCloud: Boolean, direction: Int = 0) {
-        if (useCloud && !KinAiCloud.isConfigured) {
-            explain(KinAiCloud.Result.Error("CLOUD_NOT_CONFIGURED")); return
+        if (useCloud && !activeCloudConfigured) {
+            if (customSelected) notice("请先完成自定义 API 配置。", true)
+            else explain(KinAiCloud.Result.Error("CLOUD_NOT_CONFIGURED"))
+            return
         }
-        if (loading || (useCloud && quota?.takeIf { it.isCurrent() }?.remaining == 0 && pending == null)) return
+        if (loading || (useCloud && !customSelected && quota?.takeIf { it.isCurrent() }?.remaining == 0 && pending == null)) return
         if (!unlocked) { onNeedPro(); return }
         val goal = if (useCloud) KinAiPrompts.effective(prompt) else null
         if (useCloud && goal == null) { notice("提示词超长或含不支持的字符。", true); return }
@@ -203,32 +212,49 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                 val request = cached?.request ?: KinAiTuning.makeRequest(snapshot, preference, UUID.randomUUID().toString(),
                     survey.takeIf { input == null }, goal, input)
                 pending = PendingAdvice(request, key)
-                action = language.pick("正在请求云端建议", "等一下，云端建议正在请求中…")
-                when (val result = KinAiCloud.tune(context, request, snapshot.values, input)) {
+                action = if (customSelected) "正在请求自定义 AI 后端" else language.pick("正在请求云端建议", "等一下，云端建议正在请求中…")
+                if (customSelected) {
+                    when (val result = KinAiOpenAi.tune(context, request, snapshot.values, input)) {
+                        is KinAiOpenAi.Result.Ok -> {
+                            pending = null
+                            val response = result.value.response
+                            if (input != null) {
+                                val advice = KinAiStrategy.parse(response, input)
+                                if (advice == null) notice("自定义后端的上限建议未通过校验，未修改。", true)
+                                else { preview = KinAiTuning.strategyPreview(snapshot, input, advice); notice("已核对本机频点，请检查下方预览。尚未应用。") }
+                            } else {
+                                val advice = KinAiPolicy.parseRecommendation(response, snapshot.values)
+                                if (advice == null) notice("自定义后端建议未通过 Kin 参数校验，未修改。", true)
+                                else { preview = KinAiTuning.preview(snapshot, survey, advice); notice("已合并自定义后端建议，先预览再确认；尚未改动参数。") }
+                            }
+                        }
+                        is KinAiOpenAi.Result.Error -> {
+                            val text = when (result.code) {
+                                "CUSTOM_UNAUTHORIZED" -> "自定义 API Key 无效或无权限。"
+                                "CUSTOM_RATE_LIMITED" -> "自定义后端限流，请稍后重试。"
+                                "CUSTOM_NETWORK_ERROR", "CUSTOM_SERVICE_UNAVAILABLE" -> "自定义 AI 后端暂不可达，参数未更改。"
+                                else -> "自定义后端响应未通过校验，参数未更改。"
+                            }
+                            notice(text, true)
+                            if (result.code !in setOf("CUSTOM_NETWORK_ERROR", "CUSTOM_SERVICE_UNAVAILABLE")) pending = null
+                        }
+                    }
+                } else when (val result = KinAiCloud.tune(context, request, snapshot.values, input)) {
                     is KinAiCloud.Result.Ok -> {
-                        quota = result.value.quota; now = Instant.now()
-                        pending = null
+                        quota = result.value.quota; now = Instant.now(); pending = null
                         if (input != null) {
                             val response = KinAiStrategy.parse(result.value.response, input)
                             if (response == null) notice("上限建议未通过校验，未修改。", true)
-                            else {
-                                preview = KinAiTuning.strategyPreview(snapshot, input, response)
-                                notice("已核对本机频点，请检查下方预览。尚未应用。")
-                            }
+                            else { preview = KinAiTuning.strategyPreview(snapshot, input, response); notice("已核对本机频点，请检查下方预览。尚未应用。") }
                             return@launch
                         }
                         val advice = KinAiPolicy.parseRecommendation(result.value.response, snapshot.values)
                         if (advice == null) notice("建议未通过 Kin 参数校验，未修改。", true)
-                        else {
-                            preview = KinAiTuning.preview(snapshot, survey, advice)
-                            notice(language.pick("已合并建议，先预览再确认；尚未改动参数。",
-                                "建议合好啦。先看预览再确认，参数还没动。"))
-                        }
+                        else { preview = KinAiTuning.preview(snapshot, survey, advice); notice(language.pick("已合并建议，先预览再确认；尚未改动参数。", "建议合好啦。先看预览再确认，参数还没动。")) }
                     }
                     is KinAiCloud.Result.Error -> {
                         explain(result)
-                        if (result.code !in setOf("NETWORK_ERROR", "REQUEST_IN_PROGRESS", "BAD_RESPONSE",
-                                "SERVICE_UNAVAILABLE", "QUOTA_RESERVED", "AI_BUSY", "SERVER_BUSY")) pending = null
+                        if (result.code !in setOf("NETWORK_ERROR", "REQUEST_IN_PROGRESS", "BAD_RESPONSE", "SERVICE_UNAVAILABLE", "QUOTA_RESERVED", "AI_BUSY", "SERVER_BUSY")) pending = null
                     }
                 }
             } catch (e: CancellationException) { throw e }
@@ -261,6 +287,20 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                 configRefreshing = true
                 refreshRevision++
             }
+            KinAiProviderCard(
+                customSelected = customSelected,
+                saved = providerSaved,
+                enabled = !loading,
+                onSelected = { selected ->
+                    if (selected != customSelected) {
+                        customSelected = selected
+                        KinAiProviderConfig.setUseCustom(context, selected)
+                        providerSaved = KinAiProviderConfig.load(context)
+                        pending = null; preview = null; quota = null; notice("")
+                    }
+                },
+                onEdit = { editProvider = true },
+            )
             TonalCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     KinAiTargetPicker(target, !loading) { picked ->
@@ -283,10 +323,10 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                         if (q.remaining == 0) Text("${formatReset(q.resetAt)}（北京时间）重置。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Button(onClick = { generate(true) }, enabled = KinAiCloud.isConfigured && !loading && KinAiPrompts.effective(prompt) != null &&
-                        (visibleQuota?.remaining != 0 || pending != null),
+                    Button(onClick = { generate(true) }, enabled = activeCloudConfigured && !loading && KinAiPrompts.effective(prompt) != null &&
+                        (customSelected || visibleQuota?.remaining != 0 || pending != null),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("AI 调节") }
-                    Text(if (!KinAiCloud.isConfigured) "当前版本未配置云建议接口；仍可使用本地预览。"
+                    Text(if (!activeCloudConfigured) if (customSelected) "请先配置自定义 OpenAI 兼容接口；仍可使用本地预览。" else "当前版本未配置云建议接口；仍可使用本地预览。"
                          else if (target != null && pending == null)
                              "点 AI 调节才发送提示词、匿名安装标识、必要读数和所选上限。不带应用列表；确认前不写入。"
                          else if (pending == null) kinText(
@@ -364,6 +404,21 @@ fun KinAiScreen(onBack: () -> Unit, onNeedPro: () -> Unit = {}, openSurvey: Bool
                 notice("问答草稿已就绪。请选择本地预览或 AI 联合预览。")
             })
     }
+    if (editProvider) KinAiProviderSettingsDialog(
+        context = context,
+        initial = providerSaved,
+        onDismiss = { editProvider = false },
+        onSaved = { saved ->
+            providerSaved = saved
+            customSelected = saved.isConfigured
+            KinAiProviderConfig.setUseCustom(context, customSelected)
+            providerSaved = KinAiProviderConfig.load(context)
+            pending = null
+            preview = null
+            quota = null
+            notice(if (saved.isConfigured) "自定义 AI 后端已保存。API Key 仅保存在本机 Keystore。" else "自定义 AI 后端配置未完成。", !saved.isConfigured)
+        },
+    )
     val rollback = undo
     if (confirmUndo && rollback != null) AlertDialog(
         onDismissRequest = { confirmUndo = false },

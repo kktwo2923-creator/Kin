@@ -19,6 +19,7 @@ import javax.net.ssl.HttpsURLConnection
 internal object KinAiCloud {
     private val endpoint = parseEndpoint(BuildConfig.KIN_AI_ENDPOINT)
     val isConfigured: Boolean get() = endpoint != null
+    fun isConfigured(context: Context): Boolean = isConfigured || KinAiOpenAi.isConfigured(context)
 
     // Empty or malformed configuration must not create an installation ID or open a socket.
     internal fun parseEndpoint(raw: String): URL? = runCatching {
