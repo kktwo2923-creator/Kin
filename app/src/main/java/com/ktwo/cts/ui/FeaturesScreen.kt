@@ -81,7 +81,7 @@ fun FeaturesScreen(
             TonalCard(Modifier.fillMaxWidth()) {
                 PrefNavRow(
                     title = "AI 调节",
-                    desc = "云端建议 · 预览确认后手动应用",
+                    desc = "接入自己的 AI · 预览确认后手动应用",
                     icon = Icons.Outlined.AutoAwesome,
                     onClick = onOpenKinAi,
                 )

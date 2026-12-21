@@ -56,7 +56,7 @@ android {
         minSdk = 33
         targetSdk = 35
         versionCode = 20224
-        // Keep the public version name stable while the API provider settings ship.
+        // Keep the public version fixed until the user requests a version change.
         versionName = "2.2.6"
         vectorDrawables { useSupportLibrary = true }
 

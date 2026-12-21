@@ -1,0 +1,161 @@
+name: Kin 20224 isolated APK check
+on:
+  push:
+    branches: [ 'feat/kin-custom-ai-20224' ]
+permissions:
+  contents: read
+concurrency:
+  group: kin-test-20224-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.repository == 'kktwo2923-creator/Kin' && github.ref == 'refs/heads/feat/kin-custom-ai-20224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify immutable inputs and toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:app)" = '5687c1b58fd18168291af59da7a08876558b0baa'
+          echo '497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7  gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+          test -f "$ANDROID_HOME/platforms/android-37.2/android.jar" || sdkmanager --install 'platforms;android-37.2' >/dev/null
+          test -f "$ANDROID_HOME/build-tools/36.0.0/apksigner" || sdkmanager --install 'build-tools;36.0.0' >/dev/null
+          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+          printf '\ndistributionSha256Sum=bafc141b619ad6350fd975fc903156dd5c151998cc8b058e8c1044ab5f7b031f\nnetworkTimeout=60000\n' >> gradle/wrapper/gradle-wrapper.properties
+          cat > "$RUNNER_TEMP/kin-repos.gradle" <<'EOF'
+          settingsEvaluated { s ->
+            s.pluginManagement.repositories.clear()
+            s.pluginManagement.repositories { google(); mavenCentral(); gradlePluginPortal() }
+            // Keep the exclusive Maven Central repository instance for COUI.
+            def repos = s.dependencyResolutionManagement.repositories
+            repos.removeAll { it.url.host == 'maven.aliyun.com' }
+            repos.findAll { it.url.host == 'jitpack.io' }.each { r ->
+              r.content { includeGroup 'com.github.topjohnwu.libsu' }
+            }
+          }
+          EOF
+          ./gradlew --version
+      - name: Match existing ARM64 sampler to public 261215
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --proto-redir '=https' -fsSL --max-time 90 --connect-timeout 12 --retry 2 -o "$RUNNER_TEMP/reference.zip" https://ktwo.top:8443/api/guardian/download/58
+          python3 - <<'PY'
+          import hashlib,io,os,re,zipfile,pathlib
+          def check(b,h):
+              if hashlib.sha256(b).hexdigest()!=h: raise SystemExit('wrong reference digest')
+          ref=pathlib.Path(os.environ['RUNNER_TEMP'],'reference.zip').read_bytes()
+          check(ref,'1ede63269a3c75e59f3daf99eb37081d6daa1067e3fc07ecf8a8a4b47632a0ca')
+          b=zipfile.ZipFile(io.BytesIO(ref)).read('Kin.apk')
+          check(b,'657ad34b199b5ce58ec3d4eb97b7073c2113f716358c505825060cae69af96a3')
+          z=zipfile.ZipFile(io.BytesIO(b)); lib=z.read('lib/arm64-v8a/libctssampler.so')
+          check(lib,'688bde7ed2efaf0f18d3bbd836668fe1122f9ce1f7cfbeedbb8c29b0f3bd1e60')
+          f=pathlib.Path('app/src/main/jniLibs/arm64-v8a/libctssampler.so');f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(lib)
+          print('Reference APK and JNI verified')
+          PY
+      - name: Full Android host test gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --no-build-cache --max-workers=3 -I "$RUNNER_TEMP/kin-repos.gradle" -Dorg.gradle.jvmargs='-Xmx4096m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process -PctsAiEndpoint= :app:testDebugUnitTest
+          python3 - <<'PY'
+          import glob,xml.etree.ElementTree as et
+          suites=[et.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          total,fail,error,skip=[sum(int(x.get(k,'0')) for x in suites) for k in ('tests','failures','errors','skipped')]
+          ai=sum(int(x.get('tests')) for x in suites if x.get('name','').endswith('.KinAiStrategyTest'))
+          print('KIN_JUNIT',len(suites),total,fail,error,skip,'strategy',ai)
+          byok=sum(int(x.get('tests')) for x in suites if x.get('name','').endswith(('.KinAiOpenAiTest','.KinAiProviderConfigTest')))
+          print('BYOK_TESTS',byok)
+          assert byok>=12 and total>=198 and ai==9 and fail==error==skip==0
+          PY
+      - name: Build release with original R8 rules and lint
+        env:
+          ORG_GRADLE_PROJECT_ctsApiKey: ${{ secrets.CTS_API_KEY }}
+          ORG_GRADLE_PROJECT_ctsCertSha256: ${{ secrets.CTS_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$ORG_GRADLE_PROJECT_ctsApiKey"
+          test -n "$ORG_GRADLE_PROJECT_ctsCertSha256"
+          export ORG_GRADLE_PROJECT_ctsAiEndpoint=""
+          cat >> "$RUNNER_TEMP/kin-repos.gradle" <<'EOF'
+          beforeProject { p ->
+            p.pluginManager.withPlugin('com.android.application') {
+              p.extensions.getByName('androidComponents').finalizeDsl { dsl ->
+                dsl.buildTypes.getByName('release').signingConfig = null
+              }
+            }
+          }
+          EOF
+          ./gradlew --no-daemon --no-build-cache --max-workers=3 -I "$RUNNER_TEMP/kin-repos.gradle" -Dorg.gradle.jvmargs='-Xmx4608m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process :app:assembleRelease
+          test -s app/build/outputs/mapping/release/mapping.txt
+          test -f app/build/outputs/apk/release/app-release-unsigned.apk
+          zipalign -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/unsigned.apk"
+          aapt2 dump badging "$RUNNER_TEMP/unsigned.apk" > "$RUNNER_TEMP/info.txt"
+          grep -F "name='com.ktwo.kin' versionCode='20224' versionName='2.2.6'" "$RUNNER_TEMP/info.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/info.txt"; then exit 1; fi
+          python3 - <<'PY'
+          import os,zipfile,pathlib,hashlib
+          d=pathlib.Path(os.environ['RUNNER_TEMP']);z=zipfile.ZipFile(d/'unsigned.apk');dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
+          assert b'/socfreq/v1/ai/kin-tune' not in dex and b'APPVERIFY_REPLACE_ME' not in dex
+          assert all(s in dex for s in (b'KinAiOpenAi',b'/chat/completions',b'kin_ai_provider_v1.json',b'AndroidKeyStore',b'KinAiProviderConfig'))
+          assert b'7c76c214267e3e4268d6d1fdaf798c7a4493d16314183d5a189fbcbf2c7d19fe' in dex
+          assert b'KinAiStrategy' in dex and b'KinAiTransaction' in dex
+          assert hashlib.sha256(z.read('lib/arm64-v8a/libctssampler.so')).hexdigest()=='688bde7ed2efaf0f18d3bbd836668fe1122f9ce1f7cfbeedbb8c29b0f3bd1e60'
+          PY
+      - name: Original certificate only, no debug fallback
+        env:
+          KS_DATA: ${{ secrets.CTS_KEYSTORE_BASE64 }}
+          KS_PW: ${{ secrets.CTS_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.CTS_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.CTS_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/kin.jks"' EXIT
+          test -n "$KS_DATA" && test -n "$KS_ALIAS" && test -n "$KS_PW" && test -n "$KEY_PW"
+          printf '%s' "$KS_DATA" | base64 -d > "$RUNNER_TEMP/kin.jks"
+          unset KS_DATA
+          apksigner sign --ks "$RUNNER_TEMP/kin.jks" --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PW --key-pass env:KEY_PW --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false --out "$RUNNER_TEMP/Kin-20224.apk" "$RUNNER_TEMP/unsigned.apk"
+          unset KS_PW KS_ALIAS KEY_PW
+          apksigner verify --verbose --print-certs "$RUNNER_TEMP/Kin-20224.apk" > "$RUNNER_TEMP/signature.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 7c76c214267e3e4268d6d1fdaf798c7a4493d16314183d5a189fbcbf2c7d19fe' "$RUNNER_TEMP/signature.txt" >/dev/null
+          grep -q 'Verified using v2 scheme .*: true' "$RUNNER_TEMP/signature.txt"
+          zipalign -c -P 16 4 "$RUNNER_TEMP/Kin-20224.apk"
+          sha256sum "$RUNNER_TEMP/Kin-20224.apk"
+      - name: Encrypt APK and QA locally to the test recipient
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cp app/build/outputs/mapping/release/mapping.txt "$RUNNER_TEMP/mapping.txt"
+          (cd app/build/test-results/testDebugUnitTest && zip -q "$RUNNER_TEMP/tests.zip" TEST-*.xml)
+          cd "$RUNNER_TEMP"
+          printf '%s\n' "$GITHUB_SHA" > commit.txt
+          zip -q test.zip Kin-20224.apk info.txt signature.txt tests.zip commit.txt
+          node <<'JS'
+          const fs=require('fs'),c=require('crypto');
+          const key=c.randomBytes(32),iv=c.randomBytes(12),aes=c.createCipheriv('aes-256-gcm',key,iv);
+          const recipient=Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUExTXlxYjRneHhxelJjRit3cmdQYwpQMHBERmJHWmNELzcwT2xheE52UEVNNGxFRmpDa21ITzhRWUZmOThRcVVUbzgrajlTczJkTldrMS9EZHRqeEYwCm5KbngrTzgwRFg4dkh6ZnJ0TWllU29SNU1EV0dXakgwZGdvYnU4cVgxdzFzQWhYNStBL0d1ZHBGdmNHOXFPWE0KS3BTb0pkelBBQlpDY1JRWXcxRkNtMUlSQ3NTZW8xdThWT0QxbjhuU2t0cmtYVXlzWUVJZlBVNjEzN2tZcHBGdQpQZS9xT1dHNlZkQUtENUp2RVV4cE1VOVhqUHFjU3BZa3VWZjhWOG94QlhDZDFjSVdpbTI0Y0c2elJRNWtjZ2lzCmJnNFNQUEZEZC9LU2hzUHVlY1JnV2pITlZYbVVSRWpXTjYvSXlsbVJ1L0Y2eWhicUNnMW9zRExnR1JsQ214Q3QKRVVzWXFFMFBHdUc3dWtIWXJHVm4wclZXMzVzZWZadFJaTEEvcWdVc1dZQjdqNG80SDZlb051bVl6SHA1RW9IMwp2SHlEU1U5UXpNc1pBc0tRZy9KaG9XSldja2laK0QreWx4V2JIRHlPanZacGl2bERvQmMwS2ZPY1VjZXBqRkc5Cm14TEYxaEZVRm1aSGoyRTJxbktQbkh1RjUrV1hoRVUwT0ZBaU5jdG84akFsQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64');
+          const wrapped=c.publicEncrypt({key:recipient,oaepHash:'sha256'},key);
+          aes.setAAD(Buffer.from(process.env.GITHUB_SHA));
+          const cipher=Buffer.concat([aes.update(fs.readFileSync('test.zip')),aes.final()]);
+          fs.writeFileSync('Kin-20224.sealed',Buffer.concat([wrapped,iv,aes.getAuthTag(),cipher]));
+          JS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kin-20224-private-check
+          path: ${{ runner.temp }}/Kin-20224.sealed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
