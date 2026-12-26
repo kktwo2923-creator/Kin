@@ -18,8 +18,16 @@ class KinAiProviderConfigTest {
         assertEquals("$custom/chat/completions", KinAiProviderConfig.chatEndpoint(custom)?.toExternalForm())
     }
 
+    @Test fun `http custom endpoint and model list resolve`() {
+        val http = "http://192.168.1.20:8080/v1"
+        assertEquals("http://192.168.1.20:8080/v1/chat/completions",
+            KinAiProviderConfig.chatEndpoint(http)?.toExternalForm())
+        assertEquals("http://192.168.1.20:8080/v1/models",
+            KinAiProviderConfig.modelListEndpoint(http)?.toExternalForm())
+    }
+
     @Test fun `reject ambiguous or unsafe URLs before using any credentials`() {
-        for (url in listOf("", "http://api.invalid/v1", "https://user@api.invalid/v1", "$host/v1?key=x",
+        for (url in listOf("", "https://user@api.invalid/v1", "$host/v1?key=x",
             "$host/v1#x", "$host:/v1", "$host:0/v1", "$host:65536/v1", "https:///v1", "$host/v1/../x",
             "$host//v1", "$host/%2e/x", "$host/v1\n", "$host/\\x", "https://bad_host/v1", host + "x".repeat(512))) {
             assertNull(url, KinAiProviderConfig.chatEndpoint(url))
