@@ -71,6 +71,7 @@ data class AutoModeCfg(
     val touchBoostEnable: Boolean = false,
     val touchBoostDurationMs: Int = 1200,
     val touchBoostLevelPct: Int = 55,
+    val smartOptimization: SmartModeOptimization = SmartModeOptimization.DEFAULT,
     val rawJson: String = "",
 ) {
     companion object {
@@ -139,6 +140,7 @@ data class AutoModeCfg(
                     touchBoostEnable      = touchBoost.boolOf("enable", d.touchBoostEnable),
                     touchBoostDurationMs  = touchBoost.intOf("duration_ms", d.touchBoostDurationMs),
                     touchBoostLevelPct    = touchBoost.intOf("level_pct", d.touchBoostLevelPct),
+                    smartOptimization    = SmartModeOptimization.parse(raw),
                     rawJson           = raw,
                 )
             }.getOrDefault(EMPTY.copy(rawJson = raw))
@@ -181,6 +183,18 @@ data class AutoModeCfg(
         a.put("fsm_sustained_exit", exit.coerceIn(35, 99).toString())
         a.put("battery_bias", batteryBias.coerceAtLeast(0L).toString())
         a.put("power_boost_jank_psi", powerBoostJankPsi.coerceIn(0, 100).toString())
+        // Kin-Daemon 已支持的智能模式优化项，保留在同一 AutoMode 节点。
+        val optimized = smartOptimization.copy(
+            tickSec = tickSec,
+            autoBatteryEnable = autoBatteryEnable,
+            nightQuietEnable = nightQuietEnable,
+            powerBoostJankPsi = powerBoostJankPsi,
+        )
+        a.put("fsm_weighted_load", optimized.weightedLoad.toString())
+        a.put("fsm_warmup_grace_s", optimized.warmupGraceSec.coerceIn(0, 300).toString())
+        a.put("fsm_warmup_bypass_temp", optimized.warmupBypassTemp.coerceIn(40, 95).toString())
+        a.put("power_boost_jank_enable", optimized.powerBoostJankEnable.toString())
+        a.put("power_boost_jank_busy_floor", optimized.powerBoostJankBusyFloor.coerceIn(0, 100).toString())
 
         // ── 系统优化 (ASB):写 Function.SysTune / BootTrim / BgTrim(与 AutoMode 同级) ──
         val sysTune = f.optJSONObject("SysTune") ?: JSONObject().also { f.put("SysTune", it) }
