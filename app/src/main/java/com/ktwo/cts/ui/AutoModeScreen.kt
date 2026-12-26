@@ -202,6 +202,42 @@ fun AutoModeScreen(
                 }
             }
 
+            // ── 智能模式优化 ──
+            AmSection("智能模式优化") {
+                val opt = cfg.smartOptimization
+                AmSlider("决策周期", "亮屏智能决策间隔，过短会增加唤醒；默认 2 秒", opt.tickSec, 2, 120, unit = "s") {
+                    vm.update { c -> c.copy(tickSec = it, smartOptimization = c.smartOptimization.copy(tickSec = it)) }
+                }
+                HorizontalDivider()
+                AmToggle("能效加权负载", "按大小核能力加权判断负载，避免单纯平均值误判", opt.weightedLoad) {
+                    vm.update { c -> c.copy(smartOptimization = c.smartOptimization.copy(weightedLoad = it)) }
+                }
+                HorizontalDivider()
+                AmSlider("启动预热宽限", "亮屏/打开应用初期暂缓热降档；极热旁路仍立即保护", opt.warmupGraceSec, 0, 300, unit = "s", step = 5) {
+                    vm.update { c -> c.copy(smartOptimization = c.smartOptimization.copy(warmupGraceSec = it)) }
+                }
+                HorizontalDivider()
+                AmSlider("预热热安全旁路", "宽限期达到此温度仍允许进入热保护档", opt.warmupBypassTemp, 40, 95, unit = "℃") {
+                    vm.update { c -> c.copy(smartOptimization = c.smartOptimization.copy(warmupBypassTemp = it)) }
+                }
+                HorizontalDivider()
+                AmToggle("卡顿补救", "只在检测到卡顿时短暂提频；高功耗状态优先降频，不盲目 boost", opt.powerBoostJankEnable) {
+                    vm.update { c -> c.copy(smartOptimization = c.smartOptimization.copy(powerBoostJankEnable = it)) }
+                }
+                AnimatedVisibility(visible = opt.powerBoostJankEnable) {
+                    Column {
+                        HorizontalDivider()
+                        AmSlider("PSI 卡顿阈值", "CPU PSI some avg10 达到此值判定卡顿", opt.powerBoostJankPsi, 0, 100, unit = "%") {
+                            vm.update { c -> c.copy(powerBoostJankPsi = it, smartOptimization = c.smartOptimization.copy(powerBoostJankPsi = it)) }
+                        }
+                        HorizontalDivider()
+                        AmSlider("绝对负载确认", "PSI 触发后还需达到此负载，避免轻载误 boost", opt.powerBoostJankBusyFloor, 0, 100, unit = "%") {
+                            vm.update { c -> c.copy(smartOptimization = c.smartOptimization.copy(powerBoostJankBusyFloor = it)) }
+                        }
+                    }
+                }
+            }
+
             // ── 自动省电 / 夜间安静 ──
             AmSection("自动省电 / 夜间安静") {
                 AmToggle(
