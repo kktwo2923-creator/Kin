@@ -83,9 +83,9 @@ android {
         buildConfigField("String", "KIN_AI_ENDPOINT", "\"$ctsAiEndpoint\"")
         buildConfigField("String", "UPDATE_BASE_URL", "\"$ctsUpdateBase\"")
         buildConfigField("String", "MODULE_DOWNLOAD_URL", "\"$ctsModuleUrl\"")
-        // 授权服务器是 HTTP 明文时才放行 cleartext; HTTPS/占位符时为 false(Android 默认安全姿态)。
-        manifestPlaceholders["cleartextTraffic"] =
-            if (ctsLicenseBase.startsWith("http://")) "true" else "false"
+        // Android 的 cleartext 开关无法按运行时用户输入的自定义地址动态声明；
+        // 为支持用户明确填写的 HTTP AI 接口，这里放行明文连接。授权/更新默认仍使用 HTTPS 地址。
+        manifestPlaceholders["cleartextTraffic"] = "true"
     }
 
     signingConfigs {
