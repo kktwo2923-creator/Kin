@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.ktwo.cts.data.KinAiProviderConfig
+import com.ktwo.cts.data.KinAiOpenAi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -36,7 +37,7 @@ internal fun KinAiProviderCard(
             }
             when {
                 saved == null -> Text("正在读取本机配置…")
-                !saved.isConfigured -> Text("填写 OpenAI 兼容的 API 地址、模型 ID 和 API Key。未配置时仍可本地预览。",
+                !saved.isConfigured -> Text("填写 OpenAI 兼容的 HTTP/HTTPS API 地址；模型可从接口自动刷新。未配置时仍可本地预览。",
                     style = MaterialTheme.typography.bodyMedium)
                 else -> {
                     Text(saved.model, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -53,6 +54,7 @@ internal fun KinAiProviderCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun KinAiProviderSettingsDialog(initial: KinAiProviderConfig.Saved, readFailed: Boolean, onDismiss: () -> Unit,
                                          onSaved: (KinAiProviderConfig.Saved) -> Unit) {
@@ -96,12 +98,52 @@ internal fun KinAiProviderSettingsDialog(initial: KinAiProviderConfig.Saved, rea
                 else {
                     Text("OpenAI 兼容 · Chat Completions", style = MaterialTheme.typography.labelLarge)
                     OutlinedTextField(url, { url = it; error = "" }, Modifier.fillMaxWidth(), enabled = !busy,
-                        label = { Text("API 地址") }, placeholder = { Text("https://api.example.com/v1") },
+                        label = { Text("API 地址") }, placeholder = { Text("http://192.168.1.2:8080/v1 或 https://api.example.com/v1") },
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-                    Text(endpoint?.let { "请求地址：$it" } ?: "可填 HTTPS 基础地址或完整接口地址。",
+                    Text(endpoint?.let { "请求地址：$it" } ?: "可填 HTTP 或 HTTPS 基础地址或完整接口地址。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+                    var modelStatus by remember { mutableStateOf("") }
+                    fun refreshModels() {
+                        if (busy) return
+                        val base = url.trim()
+                        val key = apiKey.trim(' ')
+                        if (KinAiProviderConfig.chatEndpoint(base) == null) {
+                            modelStatus = "先填写有效的 HTTP/HTTPS 地址。"; return
+                        }
+                        if (key.isEmpty() && !reusable) {
+                            modelStatus = "先填写 API Key，再刷新模型列表。"; return
+                        }
+                        busy = true; modelStatus = "正在读取模型列表…"
+                        scope.launch {
+                            try {
+                                val provisional = KinAiProviderConfig.Saved(base, model, initial.revision)
+                                val result = if (key.isNotEmpty()) {
+                                    // 未保存的 Key 不能直接交给 keyFor；临时接口仅用于列表请求。
+                                    KinAiOpenAi.listModelsWithKey(provisional, key)
+                                } else KinAiOpenAi.listModels(context, initial)
+                                models = result.ids
+                                modelStatus = result.warning ?: "已刷新 ${result.ids.size} 个模型。"
+                                if (result.ids.isNotEmpty() && model !in result.ids) model = result.ids.first()
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                              catch (_: Exception) { modelStatus = "模型列表刷新失败。" }
+                            finally { busy = false }
+                        }
+                    }
                     OutlinedTextField(model, { model = it; error = "" }, Modifier.fillMaxWidth(), enabled = !busy,
-                        label = { Text("模型 ID") }, placeholder = { Text("服务商提供的模型名称") }, singleLine = true)
+                        label = { Text("模型 ID") }, placeholder = { Text("先刷新模型列表，或手动填写") }, singleLine = true)
+                    if (models.isNotEmpty()) {
+                        Text("已发现模型：", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        models.forEach { id ->
+                            OutlinedButton(enabled = !busy, onClick = { model = id; error = "" },
+                                modifier = Modifier.fillMaxWidth()) { Text(id, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                    TextButton(enabled = !busy, onClick = ::refreshModels) { Text("刷新模型列表") }
+                    if (modelStatus.isNotBlank()) Text(modelStatus, style = MaterialTheme.typography.bodySmall,
+                        color = if (modelStatus.contains("失败") || modelStatus.contains("先")) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
                     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
                         OutlinedTextField(apiKey, { apiKey = it; error = "" }, Modifier.fillMaxWidth(), enabled = !busy,
                             label = { Text(if (reusable) "API Key（留空保留）" else "API Key") },
