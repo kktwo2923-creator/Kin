@@ -3,8 +3,7 @@ package com.ktwo.cts.data
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import java.net.URLStreamHandler
-import java.security.cert.Certificate
-import javax.net.ssl.HttpsURLConnection
+import java.net.HttpURLConnection
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -78,16 +77,13 @@ class KinAiOpenAiTest {
         }
     }
 
-    private class Stub(url: URL, val status: Int, val data: String) : HttpsURLConnection(url) {
+    private class Stub(url: URL, val status: Int, val data: String) : HttpURLConnection(url) {
         val body = ByteArrayOutputStream()
         var closed = false
         var reads = 0
         override fun connect() {}
         override fun disconnect() { closed = true }
         override fun usingProxy() = false
-        override fun getCipherSuite() = "test"
-        override fun getLocalCertificates(): Array<Certificate>? = null
-        override fun getServerCertificates() = emptyArray<Certificate>()
         override fun getResponseCode() = status
         override fun getContentType() = "application/json; charset=UTF-8"
         override fun getOutputStream() = body
