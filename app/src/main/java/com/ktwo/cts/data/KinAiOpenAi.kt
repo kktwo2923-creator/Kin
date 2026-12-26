@@ -132,6 +132,8 @@ internal object KinAiOpenAi {
     internal suspend fun listModelsWithKey(saved: KinAiProviderConfig.Saved, key: String): ModelList =
         withContext(Dispatchers.IO) {
             val endpoint = saved.modelsEndpoint ?: return@withContext ModelList(emptyList(), "请检查 API 地址。")
+            if (!KinAiProviderConfig.validKey(key)) return@withContext ModelList(emptyList(), "请检查 API Key 格式。")
+            currentCoroutineContext().ensureActive()
             try {
                 val conn = endpoint.openConnection() as HttpURLConnection
                 try {
@@ -145,17 +147,14 @@ internal object KinAiOpenAi {
                     when (val status = conn.responseCode) {
                         200 -> {
                             require(conn.contentType?.substringBefore(';')?.trim().equals("application/json", true))
-                            val obj = json(readText(conn.inputStream))
-                            val data = obj.optJSONArray("data") ?: JSONArray()
-                            val ids = buildList {
-                                for (i in 0 until data.length()) {
-                                    val id = data.optJSONObject(i)?.optString("id").orEmpty()
-                                    if (KinAiProviderConfig.validModel(id)) add(id)
-                                }
-                            }.distinct().sorted()
-                            val limited = ids.take(64)
-                            ModelList(limited, if (ids.isEmpty()) "接口未返回可用模型。"
-                                else if (ids.size > limited.size) "模型较多，仅显示前 ${limited.size} 个。" else null)
+                            val data = json(readText(conn.inputStream, 2 * 1024 * 1024)).getJSONArray("data")
+                            require(data.length() <= 8192)
+                            val ids = sortedSetOf<String>()
+                            for (i in 0 until data.length()) {
+                                val id = data.optJSONObject(i)?.opt("id") as? String ?: continue
+                                if (KinAiProviderConfig.validModel(id) && id != key) ids.add(id)
+                            }
+                            ModelList(ids.toList(), if (ids.isEmpty()) "接口未返回可用模型。" else null)
                         }
                         401, 403 -> ModelList(emptyList(), "请检查 API Key 和模型列表权限。")
                         in 300..399 -> ModelList(emptyList(), "已拒绝重定向，请填写最终 HTTP/HTTPS 接口地址。")
@@ -199,7 +198,7 @@ internal object KinAiOpenAi {
       catch (_: IOException) { Result.Error("无法完成 HTTP/HTTPS 请求，请检查网络和服务地址。") }
       catch (_: Exception) { Result.Error("模型未返回有效的 Kin 建议，请换用支持 JSON 的模型。") }
 
-    private fun readText(input: InputStream) = input.use { stream ->
+    private fun readText(input: InputStream, maxBytes: Int = RESPONSE_MAX) = input.use { stream ->
         val bytes = ByteArrayOutputStream()
         val buffer = ByteArray(4096)
         val start = System.nanoTime()
@@ -207,7 +206,7 @@ internal object KinAiOpenAi {
             if (System.nanoTime() - start > 45_000_000_000L) throw SocketTimeoutException()
             val count = stream.read(buffer)
             if (count < 0) break
-            require(bytes.size() + count <= RESPONSE_MAX)
+            require(bytes.size() + count <= maxBytes)
             bytes.write(buffer, 0, count)
         }
         Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()

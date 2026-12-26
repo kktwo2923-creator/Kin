@@ -205,15 +205,15 @@ fun AutoModeScreen(
             // ── 智能模式优化 ──
             AmSection("智能模式优化") {
                 val opt = cfg.smartOptimization
-                AmSlider("决策周期", "亮屏智能决策间隔，过短会增加唤醒；默认 2 秒", opt.tickSec, 2, 120, unit = "s") {
-                    vm.update { c -> c.copy(tickSec = it, smartOptimization = c.smartOptimization.copy(tickSec = it)) }
+                AmSlider("决策周期", "亮屏智能决策间隔，默认 2 秒。过长可能导致响应滞后。", cfg.tickSec, 2, 120, unit = "s") {
+                    vm.update { c -> c.copy(tickSec = it) }
                 }
                 HorizontalDivider()
                 AmToggle("能效加权负载", "按大小核能力加权判断负载，避免单纯平均值误判", opt.weightedLoad) {
                     vm.update { c -> c.copy(smartOptimization = c.smartOptimization.copy(weightedLoad = it)) }
                 }
                 HorizontalDivider()
-                AmSlider("启动预热宽限", "亮屏/打开应用初期暂缓热降档；极热旁路仍立即保护", opt.warmupGraceSec, 0, 300, unit = "s", step = 5) {
+                AmSlider("亮屏预热宽限", "主动调频开启时，亮屏初期暂缓进入散热档。0 秒关闭宽限。", opt.warmupGraceSec, 0, 300, unit = "s", step = 5) {
                     vm.update { c -> c.copy(smartOptimization = c.smartOptimization.copy(warmupGraceSec = it)) }
                 }
                 HorizontalDivider()
@@ -227,8 +227,8 @@ fun AutoModeScreen(
                 AnimatedVisibility(visible = opt.powerBoostJankEnable) {
                     Column {
                         HorizontalDivider()
-                        AmSlider("PSI 卡顿阈值", "CPU PSI some avg10 达到此值判定卡顿", opt.powerBoostJankPsi, 0, 100, unit = "%") {
-                            vm.update { c -> c.copy(powerBoostJankPsi = it, smartOptimization = c.smartOptimization.copy(powerBoostJankPsi = it)) }
+                        AmSlider("PSI 卡顿阈值", "CPU 争用达到此值后，再结合负载判断是否补救", cfg.powerBoostJankPsi, 0, 100, unit = "%") {
+                            vm.update { c -> c.copy(powerBoostJankPsi = it) }
                         }
                         HorizontalDivider()
                         AmSlider("绝对负载确认", "PSI 触发后还需达到此负载，避免轻载误 boost", opt.powerBoostJankBusyFloor, 0, 100, unit = "%") {

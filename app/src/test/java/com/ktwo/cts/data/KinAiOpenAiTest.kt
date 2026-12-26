@@ -77,6 +77,47 @@ class KinAiOpenAiTest {
         }
     }
 
+    @Test fun `loopback HTTP discovery and tuning use the same prefix without leaking on redirects`() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val hits = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val key = "fake-test-only"
+        val rows = JSONArray().put(JSONObject().put("id", "vendor/chat")).put(JSONObject().put("id", "vendor/chat"))
+            .put(JSONObject().put("id", 123)).put(JSONObject().put("id", "bad\nname")).put(JSONObject().put("id", key))
+        repeat(80) { rows.put(JSONObject().put("id", "m-$it").put("metadata", "x".repeat(1024))) }
+        server.createContext("/") { http ->
+            val path = http.requestURI.path
+            val auth = http.requestHeaders.getFirst("Authorization") == "Bearer $key"
+            val body = http.requestBody.use { it.readBytes().decodeToString() }
+            hits.add("${http.requestMethod}:$path:$auth:${body.isEmpty()}")
+            val status = if (path == "/other/models") 307 else 200
+            if (status == 307) http.responseHeaders.set("Location", "/bad")
+            http.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+            val reply = (if (path.endsWith("/models")) JSONObject().put("data", rows).toString() else wire()).toByteArray()
+            http.sendResponseHeaders(status, reply.size.toLong())
+            http.responseBody.use { it.write(reply) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val config = KinAiProviderConfig.Saved("$base/gateway/v1/chat/completions/", "", "")
+            fun get(c: KinAiProviderConfig.Saved, k: String = key) = kotlinx.coroutines.runBlocking {
+                KinAiOpenAi.listModelsWithKey(c, k)
+            }
+            assertTrue(get(config, "Bearer bad").ids.isEmpty())
+            assertTrue(hits.isEmpty())
+            val result = get(config)
+            assertNull(result.warning)
+            assertEquals(81, result.ids.size)
+            assertTrue("vendor/chat" in result.ids)
+            assertFalse(key in result.ids)
+            assertTrue(get(config.copy(baseUrl = "$base/other" )).ids.isEmpty())
+            val bytes = KinAiOpenAi.payload("vendor/chat", request().toString(), values, null)
+            assertTrue(KinAiOpenAi.exchange(config.endpoint!!, key, bytes, values, null) is KinAiOpenAi.Result.Learning)
+            assertEquals(listOf("GET:/gateway/v1/models:true:true", "GET:/other/models:true:true",
+                "POST:/gateway/v1/chat/completions:true:false"), hits.toList())
+        } finally { server.stop(0) }
+    }
+
     private class Stub(url: URL, val status: Int, val data: String) : HttpURLConnection(url) {
         val body = ByteArrayOutputStream()
         var closed = false

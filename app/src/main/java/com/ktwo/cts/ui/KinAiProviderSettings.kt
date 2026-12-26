@@ -97,13 +97,32 @@ internal fun KinAiProviderSettingsDialog(initial: KinAiProviderConfig.Saved, rea
                 if (clearing) Text("将移除本机的地址、模型和 API Key。不会撤销已应用的调节。")
                 else {
                     Text("OpenAI 兼容 · Chat Completions", style = MaterialTheme.typography.labelLarge)
-                    OutlinedTextField(url, { url = it; error = "" }, Modifier.fillMaxWidth(), enabled = !busy,
+                    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+                    var modelStatus by remember { mutableStateOf("") }
+                    var search by remember { mutableStateOf("") }
+                    OutlinedTextField(url, { next ->
+                        if (KinAiProviderConfig.chatEndpoint(next.trim())?.toExternalForm() != endpoint) {
+                            apiKey = ""; model = ""; models = emptyList(); modelStatus = ""; search = ""
+                        }
+                        url = next; error = ""
+                    }, Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("API 地址") }, placeholder = { Text("http://192.168.1.2:8080/v1 或 https://api.example.com/v1") },
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                     Text(endpoint?.let { "请求地址：$it" } ?: "可填 HTTP 或 HTTPS 基础地址或完整接口地址。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    var models by remember { mutableStateOf<List<String>>(emptyList()) }
-                    var modelStatus by remember { mutableStateOf("") }
+                    if (endpoint?.startsWith("http://") == true) Text(
+                        "HTTP 不加密，API Key、提示词和调节数据可能被截获。仅在可信网络使用。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+                        OutlinedTextField(apiKey, {
+                            apiKey = it; error = ""; models = emptyList(); search = ""; modelStatus = ""
+                        }, Modifier.fillMaxWidth(), enabled = !busy,
+                            label = { Text(if (reusable) "API Key（留空保留）" else "API Key") },
+                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    }
+                    Text("本机加密保存，更换地址需重填。刷新时只向该服务商请求模型列表，不发送设备参数。",
+                        style = MaterialTheme.typography.bodySmall)
                     fun refreshModels() {
                         if (busy) return
                         val base = url.trim()
@@ -122,36 +141,36 @@ internal fun KinAiProviderSettingsDialog(initial: KinAiProviderConfig.Saved, rea
                                     // 未保存的 Key 不能直接交给 keyFor；临时接口仅用于列表请求。
                                     KinAiOpenAi.listModelsWithKey(provisional, key)
                                 } else KinAiOpenAi.listModels(context, initial)
-                                models = result.ids
-                                modelStatus = result.warning ?: "已刷新 ${result.ids.size} 个模型。"
-                                if (result.ids.isNotEmpty() && model !in result.ids) model = result.ids.first()
+                                models = result.ids; search = ""; error = ""
+                                if (model.isBlank() && models.isNotEmpty()) model = models.first()
+                                modelStatus = result.warning ?: if (model !in models)
+                                    "现用模型不在列表中，暂未替换。请从下方重新选择。"
+                                else "已刷新 ${models.size} 个模型，点击即可选择。"
                             } catch (cancelled: CancellationException) { throw cancelled }
                               catch (_: Exception) { modelStatus = "模型列表刷新失败。" }
                             finally { busy = false }
                         }
                     }
+                    FilledTonalButton(enabled = !busy, onClick = ::refreshModels,
+                        modifier = Modifier.fillMaxWidth()) { Text("刷新模型列表") }
+                    if (modelStatus.isNotBlank()) Text(modelStatus, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(model, { model = it; error = "" }, Modifier.fillMaxWidth(), enabled = !busy,
-                        label = { Text("模型 ID") }, placeholder = { Text("先刷新模型列表，或手动填写") }, singleLine = true)
+                        label = { Text("当前模型") }, placeholder = { Text("刷新后点选，也可手动填写") }, singleLine = true)
                     if (models.isNotEmpty()) {
-                        Text("已发现模型：", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        models.forEach { id ->
+                        if (models.size > 8) OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(),
+                            enabled = !busy, singleLine = true, label = { Text("搜索模型") })
+                        val matches = remember(models, search) { models.filter { it.contains(search.trim(), ignoreCase = true) } }
+                        if (matches.isEmpty()) Text("没有匹配的模型")
+                        if (matches.size > 64) Text("共 ${matches.size} 项，显示前 64 项。搜索可查找其余模型。",
+                            style = MaterialTheme.typography.bodySmall)
+                        matches.take(64).forEach { id ->
                             OutlinedButton(enabled = !busy, onClick = { model = id; error = "" },
-                                modifier = Modifier.fillMaxWidth()) { Text(id, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text(if (model == id) "✓ $id" else id, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
-                    TextButton(enabled = !busy, onClick = ::refreshModels) { Text("刷新模型列表") }
-                    if (modelStatus.isNotBlank()) Text(modelStatus, style = MaterialTheme.typography.bodySmall,
-                        color = if (modelStatus.contains("失败") || modelStatus.contains("先")) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant)
-                    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-                        OutlinedTextField(apiKey, { apiKey = it; error = "" }, Modifier.fillMaxWidth(), enabled = !busy,
-                            label = { Text(if (reusable) "API Key（留空保留）" else "API Key") },
-                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    }
-                    Text("Key 由 Android Keystore 加密保存在本机。更换请求地址需重填。保存不联网；测试或调节时，Key 仅发送到上方服务商。",
-                        style = MaterialTheme.typography.bodySmall)
                     if (initial.isConfigured || readFailed) TextButton(enabled = !busy, onClick = { clearing = true; error = "" }) {
                         Text("清除配置", color = MaterialTheme.colorScheme.error)
                     }

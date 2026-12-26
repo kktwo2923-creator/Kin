@@ -140,7 +140,13 @@ data class AutoModeCfg(
                     touchBoostEnable      = touchBoost.boolOf("enable", d.touchBoostEnable),
                     touchBoostDurationMs  = touchBoost.intOf("duration_ms", d.touchBoostDurationMs),
                     touchBoostLevelPct    = touchBoost.intOf("level_pct", d.touchBoostLevelPct),
-                    smartOptimization    = SmartModeOptimization.parse(raw),
+                    smartOptimization    = SmartModeOptimization(
+                        weightedLoad = a.boolOf("fsm_weighted_load", true),
+                        warmupGraceSec = a.intOf("fsm_warmup_grace_s", 45),
+                        warmupBypassTemp = a.intOf("fsm_warmup_bypass_temp", 60),
+                        powerBoostJankEnable = a.boolOf("power_boost_jank_enable", true),
+                        powerBoostJankBusyFloor = a.intOf("power_boost_jank_busy_floor", 45),
+                    ),
                     rawJson           = raw,
                 )
             }.getOrDefault(EMPTY.copy(rawJson = raw))
@@ -184,17 +190,7 @@ data class AutoModeCfg(
         a.put("battery_bias", batteryBias.coerceAtLeast(0L).toString())
         a.put("power_boost_jank_psi", powerBoostJankPsi.coerceIn(0, 100).toString())
         // Kin-Daemon 已支持的智能模式优化项，保留在同一 AutoMode 节点。
-        val optimized = smartOptimization.copy(
-            tickSec = tickSec,
-            autoBatteryEnable = autoBatteryEnable,
-            nightQuietEnable = nightQuietEnable,
-            powerBoostJankPsi = powerBoostJankPsi,
-        )
-        a.put("fsm_weighted_load", optimized.weightedLoad.toString())
-        a.put("fsm_warmup_grace_s", optimized.warmupGraceSec.coerceIn(0, 300).toString())
-        a.put("fsm_warmup_bypass_temp", optimized.warmupBypassTemp.coerceIn(40, 95).toString())
-        a.put("power_boost_jank_enable", optimized.powerBoostJankEnable.toString())
-        a.put("power_boost_jank_busy_floor", optimized.powerBoostJankBusyFloor.coerceIn(0, 100).toString())
+        smartOptimization.writeChanges(a, parse(rawJson).smartOptimization)
 
         // ── 系统优化 (ASB):写 Function.SysTune / BootTrim / BgTrim(与 AutoMode 同级) ──
         val sysTune = f.optJSONObject("SysTune") ?: JSONObject().also { f.put("SysTune", it) }
