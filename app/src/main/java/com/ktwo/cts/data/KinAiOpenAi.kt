@@ -13,9 +13,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.SocketTimeoutException
+import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
-import javax.net.ssl.HttpsURLConnection
 
 /** The model only sees a small tuning request and can only propose a validated, local preview. */
 internal object KinAiOpenAi {
@@ -120,9 +120,56 @@ internal object KinAiOpenAi {
         exchange(endpoint, key, bytes, current, input)
     }
 
+    data class ModelList(val ids: List<String>, val warning: String? = null)
+
+    suspend fun listModels(context: Context, saved: KinAiProviderConfig.Saved): ModelList =
+        withContext(Dispatchers.IO) {
+            val key = try { KinAiProviderConfig.keyFor(context, saved) }
+                catch (_: Exception) { return@withContext ModelList(emptyList(), "配置已变或 Key 不可用，请重新配置。") }
+            listModelsWithKey(saved, key)
+        }
+
+    internal suspend fun listModelsWithKey(saved: KinAiProviderConfig.Saved, key: String): ModelList =
+        withContext(Dispatchers.IO) {
+            val endpoint = saved.modelsEndpoint ?: return@withContext ModelList(emptyList(), "请检查 API 地址。")
+            try {
+                val conn = endpoint.openConnection() as HttpURLConnection
+                try {
+                    conn.instanceFollowRedirects = false
+                    conn.useCaches = false
+                    conn.connectTimeout = 7_000
+                    conn.readTimeout = 15_000
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("Accept", "application/json")
+                    conn.setRequestProperty("Authorization", "Bearer $key")
+                    when (val status = conn.responseCode) {
+                        200 -> {
+                            require(conn.contentType?.substringBefore(';')?.trim().equals("application/json", true))
+                            val obj = json(readText(conn.inputStream))
+                            val data = obj.optJSONArray("data") ?: JSONArray()
+                            val ids = buildList {
+                                for (i in 0 until data.length()) {
+                                    val id = data.optJSONObject(i)?.optString("id").orEmpty()
+                                    if (KinAiProviderConfig.validModel(id)) add(id)
+                                }
+                            }.distinct().sorted()
+                            val limited = ids.take(64)
+                            ModelList(limited, if (ids.isEmpty()) "接口未返回可用模型。"
+                                else if (ids.size > limited.size) "模型较多，仅显示前 ${limited.size} 个。" else null)
+                        }
+                        401, 403 -> ModelList(emptyList(), "请检查 API Key 和模型列表权限。")
+                        in 300..399 -> ModelList(emptyList(), "已拒绝重定向，请填写最终 HTTP/HTTPS 接口地址。")
+                        else -> ModelList(emptyList(), "模型列表请求失败（HTTP $status）。")
+                    }
+                } finally { conn.disconnect() }
+            } catch (e: CancellationException) { throw e }
+              catch (_: SocketTimeoutException) { ModelList(emptyList(), "模型列表请求超时。") }
+              catch (_: Exception) { ModelList(emptyList(), "无法读取模型列表，请确认服务商支持 GET /models。") }
+        }
+
     internal fun exchange(endpoint: URL, key: String, bytes: ByteArray, current: SmartTuningValues,
                           input: KinAiStrategy.Input?): Result = try {
-        val conn = endpoint.openConnection() as HttpsURLConnection
+        val conn = endpoint.openConnection() as HttpURLConnection
         try {
             conn.instanceFollowRedirects = false
             conn.useCaches = false
@@ -143,13 +190,13 @@ internal object KinAiOpenAi {
                 401, 403 -> Result.Error("请检查 API Key 和模型访问权限。")
                 400, 404, 422 -> Result.Error("请检查接口地址、模型 ID 和 Chat Completions 支持（HTTP $status）。")
                 429 -> Result.Error("服务商已限流或额度不足，请稍后再试。")
-                in 300..399 -> Result.Error("已拒绝重定向，请填写最终 HTTPS 接口。")
+                in 300..399 -> Result.Error("已拒绝重定向，请填写最终 HTTP/HTTPS 接口。")
                 else -> Result.Error("服务商请求失败（HTTP $status）。")
             }
         } finally { conn.disconnect() }
     } catch (e: CancellationException) { throw e }
       catch (_: SocketTimeoutException) { Result.Error("请求超时，服务商仍可能计费。") }
-      catch (_: IOException) { Result.Error("无法完成 HTTPS 请求，请检查网络和证书。") }
+      catch (_: IOException) { Result.Error("无法完成 HTTP/HTTPS 请求，请检查网络和服务地址。") }
       catch (_: Exception) { Result.Error("模型未返回有效的 Kin 建议，请换用支持 JSON 的模型。") }
 
     private fun readText(input: InputStream) = input.use { stream ->
