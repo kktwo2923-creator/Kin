@@ -25,32 +25,45 @@ internal object KinAiProviderConfig {
     private val lock = Any()
     data class Saved(val baseUrl: String = "", val model: String = "", val revision: String = "") {
         val endpoint: URL? get() = chatEndpoint(baseUrl)
+        val modelsEndpoint: URL? get() = modelListEndpoint(baseUrl)
         val isConfigured: Boolean get() = revision.isNotEmpty() && endpoint != null && validModel(model)
     }
 
-    internal fun chatEndpoint(raw: String): URL? = runCatching {
+    private data class Endpoints(val scheme: String, val host: String, val port: Int, val chatPath: String, val modelsPath: String)
+
+    private fun endpoints(raw: String): Endpoints? = runCatching {
         require(raw.length in 1..512 && raw.all { it.code in 33..126 })
         val u = URI(raw)
+        val scheme = requireNotNull(u.scheme).lowercase()
+        require(scheme == "http" || scheme == "https")
         val host = requireNotNull(u.host)
-        require(u.scheme.equals("https", true) && host.isNotBlank() && u.rawUserInfo == null)
+        require(host.isNotBlank() && u.rawUserInfo == null)
         require(u.rawQuery == null && u.rawFragment == null && u.rawAuthority?.endsWith(':') == false)
         require(u.port == -1 || u.port in 1..65535)
         val p = u.rawPath.orEmpty().removeSuffix("/")
         require(p.matches(Regex("(/[A-Za-z0-9._~+:-]+)*")) && p.split('/').none { it == "." || it == ".." })
-        val path = when {
+        val chatPath = when {
             p.isEmpty() -> "/v1/chat/completions"
             p.endsWith("/chat/completions") -> p
             else -> "$p/chat/completions"
         }
-        URI("https", null, host.lowercase(), u.port, path, null, null).toURL()
+        val modelsPath = chatPath.removeSuffix("/chat/completions") + "/models"
+        Endpoints(scheme, host.lowercase(), u.port, chatPath, modelsPath)
     }.getOrNull()
+
+    private fun Endpoints.url(path: String): URL =
+        URI(scheme, null, host, port, path, null, null).toURL()
+
+    internal fun chatEndpoint(raw: String): URL? = endpoints(raw)?.let { it.url(it.chatPath) }
+
+    internal fun modelListEndpoint(raw: String): URL? = endpoints(raw)?.let { it.url(it.modelsPath) }
 
     internal fun validModel(value: String) = value.length in 1..128 && value == value.trim() &&
         value.none { it.isISOControl() || it.isSurrogate() || Character.getType(it) == Character.FORMAT.toInt() }
-    private fun validKey(value: String) = value.length in 1..4096 && value.all { it.code in 33..126 }
+    internal fun validKey(value: String) = value.length in 1..4096 && value.all { it.code in 33..126 }
 
     fun problem(old: Saved, url: String, model: String, key: String): String? = when {
-        chatEndpoint(url) == null -> "请填写有效的 HTTPS 地址，不要包含账号、查询参数或片段。"
+        chatEndpoint(url) == null -> "请填写有效的 HTTP 或 HTTPS 地址，不要包含账号、查询参数或片段。"
         !validModel(model) -> "请填写服务商提供的模型 ID（最多 128 个字符）。"
         key.isEmpty() && !old.isConfigured -> "请填写 API Key。"
         key.isEmpty() && old.endpoint?.toExternalForm() != chatEndpoint(url)?.toExternalForm() ->
